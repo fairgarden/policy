@@ -16,6 +16,12 @@ linkWorkspacePackages: true
 # Keep plain semver ranges in package.json: the range is what a published
 # module is installed by, and what a distribution reads to resolve versions.
 saveWorkspaceProtocol: false
+# pnpm 12 installs before `pnpm run` when this workspace looks uninstalled,
+# which inside a distribution it always does: its root installed it. That is
+# the second workspace above, with its own drizzle-orm, so the declarations
+# the apps read bind to a different copy than theirs and no longer typecheck.
+# Install first instead, as CI does.
+verifyDepsBeforeRun: false
 
 # pnpm waits a day before installing a new release. FairGarden's own
 # packages, published from their CI, install as soon as they are out.
