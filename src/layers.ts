@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, globSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, globSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Manifest } from './bundle.ts'
 import { sourcePath } from './bundle.ts'
@@ -106,13 +106,33 @@ export const findLayers = (
   ])
 }
 
-/** Every file in a layer, relative and with forward slashes; nothing installed or hidden but `.manifest`. */
-const filesIn = (dir: string) =>
-  readdirSync(dir, { recursive: true, encoding: 'utf8' })
-    .map((file) => file.split(path.sep).join('/'))
-    .filter((file) => file === '.manifest' || !file.split('/').some((part) => part === 'node_modules' || part.startsWith('.')))
-    .filter((file) => statSync(path.join(dir, file)).isFile())
-    .sort()
+/**
+ * Every file in a layer, relative and with forward slashes; nothing installed
+ * or hidden but `.manifest`. The walk never enters `node_modules` or a hidden
+ * folder, and lists each real folder once, however many links lead to it: a
+ * layer beside a workspace's packages has links to them, and one of those
+ * that links back (a docs site and the design system it documents) would
+ * otherwise be walked until memory ran out.
+ */
+const filesIn = (dir: string) => {
+  const files: string[] = []
+  const seen = new Set<string>()
+  const walk = (relative: string): void => {
+    const here = path.join(dir, relative)
+    const real = realpathSync(here)
+    if (seen.has(real)) return
+    seen.add(real)
+    for (const entry of readdirSync(here, { withFileTypes: true })) {
+      const file = relative ? `${relative}/${entry.name}` : entry.name
+      if (file !== '.manifest' && (entry.name === 'node_modules' || entry.name.startsWith('.'))) continue
+      const stat = entry.isSymbolicLink() ? statSync(path.join(here, entry.name), { throwIfNoEntry: false }) : entry
+      if (stat?.isDirectory()) walk(file)
+      else if (stat?.isFile()) files.push(file)
+    }
+  }
+  walk('')
+  return files.sort()
+}
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value)
