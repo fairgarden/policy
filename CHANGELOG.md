@@ -2,6 +2,8 @@
 
 ## 0.1.0-alpha.2
 
+- Building a policy no longer walks a layer's installed packages, and reads each folder once, however many links lead to it. A docs site linked to the design system it documents led round a loop until it ran out of memory ([#11](https://github.com/fairgarden/policy/pull/11))
+
 ## 0.1.0-alpha.1
 
 ## 0.1.0-alpha.0

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -73,6 +73,29 @@ describe('layers', () => {
     expect(() => readFileSync(path.join(into, 'policies/example/bylaws_test.rego'))).not.toThrow()
     expect(() => readFileSync(path.join(into, 'apps/id/policies/id_test.rego'))).toThrow()
     expect(() => readFileSync(path.join(into, 'apps/id/policies/node_modules/dep/x.rego'))).toThrow()
+  })
+
+  it('are read without entering installed packages, and each folder once, however many links lead to it', () => {
+    const linked = tree({
+      'policies/.manifest': '{"roots":["example"]}',
+      'policies/example/bylaws.rego': 'package example.bylaws',
+      'policies/node_modules/@example/stray/stray.rego': 'package stray',
+      'packages/design/docs/page.mdx': '',
+      'shared/shared.rego': 'package example.shared',
+    })
+    // The layer's installed packages link to a docs site whose design system links back to it.
+    symlinkSync(path.join(linked, 'packages/design'), path.join(linked, 'packages/design/docs/design'))
+    symlinkSync(path.join(linked, 'packages/design/docs'), path.join(linked, 'policies/node_modules/@example/docs'))
+    // A folder linked back into itself, and a folder of rules linked in from elsewhere.
+    symlinkSync(path.join(linked, 'policies/example'), path.join(linked, 'policies/example/again'))
+    symlinkSync(path.join(linked, 'shared'), path.join(linked, 'policies/example/shared'))
+
+    const into = mkdtempSync(path.join(tmpdir(), 'fg-policy-assembled-'))
+    const sources = assemble(findLayers('policies', [], linked), into)
+    expect(sources.map((source) => source.name)).toEqual([
+      'sources/policies/example/bylaws.rego.txt',
+      'sources/policies/example/shared/shared.rego.txt',
+    ])
   })
 
   it('want settings as JSON, so they can be merged', () => {
