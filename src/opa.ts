@@ -1,15 +1,9 @@
-import { spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import path from 'node:path'
+import { findTool, runTool, ToolFailed, type Tool } from './tools.ts'
 
 /**
  * The opa CLI, which compiles and tests Rego. A service never needs it; a
- * build does. Taken from `OPA`, or the PATH, or else fetched: a pinned
- * release, checked against the checksums below before it is ever run, and
- * kept for next time. So a deployment can build its policy on a host that
- * has never heard of OPA.
+ * build does. Taken from `OPA`, or the PATH, or else the pinned release
+ * below: see `tools.ts`.
  */
 export const OPA_VERSION = '1.21.0'
 
@@ -36,65 +30,30 @@ const RELEASES: Record<string, { file: string; sha256: string }> = {
   },
 }
 
-const works = (command: string) => spawnSync(command, ['version'], { stdio: 'ignore' }).status === 0
-
-/** Beside the nearest node_modules, so a build cache keeps it; else the temp directory. */
-const cacheDir = () => {
-  for (let dir = process.cwd(); ; dir = path.dirname(dir)) {
-    if (existsSync(path.join(dir, 'node_modules'))) return path.join(dir, 'node_modules', '.cache', 'fg-policy')
-    if (path.dirname(dir) === dir) return path.join(tmpdir(), 'fg-policy')
-  }
+export const OPA: Tool = {
+  name: 'opa',
+  variable: 'OPA',
+  version: OPA_VERSION,
+  releases: RELEASES,
+  url: (file) => `https://github.com/open-policy-agent/opa/releases/download/v${OPA_VERSION}/${file}`,
+  install: 'https://www.openpolicyagent.org/docs/#1-download-opa',
 }
 
-let found: Promise<string> | undefined
-
-export const findOpa = (): Promise<string> =>
-  (found ??= (async () => {
-    if (process.env.OPA) return process.env.OPA
-    if (works('opa')) return 'opa'
-
-    const platform = `${process.platform}-${process.arch}`
-    const release = RELEASES[platform]
-    if (!release) {
-      throw new Error(
-        `There is no opa CLI, and no OPA release to fetch for ${platform}. Install it ` +
-          '(https://www.openpolicyagent.org/docs/#1-download-opa), or set OPA to its path.'
-      )
-    }
-    const file = path.join(cacheDir(), `opa-${OPA_VERSION}${process.platform === 'win32' ? '.exe' : ''}`)
-    if (existsSync(file)) return file
-
-    const url = `https://github.com/open-policy-agent/opa/releases/download/v${OPA_VERSION}/${release.file}`
-    console.error(`Fetching opa ${OPA_VERSION} for ${platform}…`)
-    const response = await fetch(url)
-    if (!response.ok) throw new Error(`Fetching ${url} failed: ${response.status}`)
-    const bytes = Buffer.from(await response.arrayBuffer())
-    const sha256 = createHash('sha256').update(bytes).digest('hex')
-    if (sha256 !== release.sha256) {
-      throw new Error(`${url} is not the opa ${OPA_VERSION} release: its SHA-256 is ${sha256}.`)
-    }
-    mkdirSync(path.dirname(file), { recursive: true })
-    const partial = `${file}.${process.pid}`
-    writeFileSync(partial, bytes)
-    chmodSync(partial, 0o755)
-    renameSync(partial, file)
-    return file
-  })())
+export const findOpa = (): Promise<string> => findTool(OPA)
 
 /** opa has already said what went wrong; only its exit status is left to pass on. */
-export class OpaFailed extends Error {
-  readonly status: number
-
+export class OpaFailed extends ToolFailed {
   constructor(status: number) {
-    super(`opa exited with ${status}`)
+    super('opa', status)
     this.name = 'OpaFailed'
-    this.status = status
   }
 }
 
 /** Run opa, its output going to this process's. */
 export const opa = async (args: string[], cwd?: string) => {
-  const result = spawnSync(await findOpa(), args, { stdio: 'inherit', cwd })
-  if (result.error) throw result.error
-  if (result.status !== 0) throw new OpaFailed(result.status ?? 1)
+  try {
+    await runTool(OPA, args, cwd)
+  } catch (error) {
+    throw error instanceof ToolFailed ? new OpaFailed(error.status) : error
+  }
 }

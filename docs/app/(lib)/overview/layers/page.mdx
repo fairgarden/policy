@@ -6,8 +6,12 @@ along and the organization's choices survive it.
 | Layer | Where | Changes when |
 | --- | --- | --- |
 | each service's own | `apps/<service>/policies/` | the service is upgraded |
-| a parent's | the published `policies/` of a distribution this one extends | the parent is upgraded |
+| a parent's | the policy of an organization this one follows: the published `policies/` of a distribution it extends, or a repository it follows as a submodule | the parent changes it |
 | the organization's | the distribution's `policies/`, with its `.manifest` | the organization changes it |
+
+A parent can follow parents of its own: a garden follows its land trust, which
+follows the law it is incorporated under. They are built on the furthest
+first.
 
 Rego from every layer is compiled into one bundle. A service's own layer asks
 its questions and leaves places for the organization's rules; the
@@ -27,7 +31,7 @@ default status := "active"
 
 # Nothing, until an organization adds to it.
 unmet[requirement] := reason if {
-	false
+	false # regal ignore:constant-condition
 	requirement := ""
 	reason := ""
 }
@@ -60,7 +64,10 @@ service adds later: prefix yours, or keep them in a package of your own.
 ## Settings
 
 `data.json` files are settings the rules read, at the path of their
-directory: `policies/fairgarden/bylaws/data.json` is `data.fairgarden.bylaws`.
+directory: `policies/fairgarden/members/settings/data.json` is
+`data.fairgarden.members.settings`. Keep them in a folder named `settings`:
+Regal reads only Rego, and the configuration a distribution starts with lets
+the rules refer to anything under one.
 Settings from every layer are merged, the organization's winning — so a
 service can ship defaults an organization overrides without writing Rego.
 
@@ -81,12 +88,88 @@ It marks `policies/` as the organization's, and says who they are:
 `metadata` is shown to members with the policy. The build adds `layers` and
 `commit`, so those two keys are its own.
 
+## What a parent says
+
+A parent's packages are its own. The organization adds rules beside them, in
+packages of its own, and never into them: a build refuses a file that writes
+into a package a parent wrote, other than a service's.
+
+So each organization keeps its rules under a root of its own, named in its
+`.manifest`, as procedure keeps an organization's documents under
+`handbook.<namespace>`:
+
+```json
+{ "roots": ["handbook/maple-street"] }
+```
+
+The bundle's roots are the organization's, each parent's, and whatever else
+is in it: the services' packages, and the standards the build writes.
+
+## Standards
+
+A standard is a question every organization's policy answers in the same
+place, so a service can ask it whoever's policy it runs:
+`finances.fairgarden.org/policies/budget` is asked at
+`data.org.fairgarden.finances.policies.budget.decision`. A policy says which
+one it answers in its decision's METADATA, and nowhere else:
+
+```rego
+# METADATA
+# title: The annual budget
+# entrypoint: true
+# custom:
+#   kind: permission
+#   standard: "finances.fairgarden.org/policies/budget"
+#   binds_followers: true
+decision := {"allow": allow, "reasons": reasons, "missing": missing}
+```
+
+The build writes each standard's package from what says so, in every layer.
+With one answer, the standard answers as that policy does.
+
+A parent's answer binds the organization only where it says so, as
+`binds_followers: true`: a land trust's policy on its gardens' budgets binds
+each garden, and its own board's rules bind nobody else. Where both answer,
+both apply. The organization can add to what its parent says, and never take
+from it:
+
+| Kind | Put together |
+| --- | --- |
+| `permission` | yes only when every answer is yes; every reason and missing fact |
+| `choice` | everyone who decides, in turn, the organization's own first, as `approvals`; `outcome` is the first, once nothing is missing |
+| `statement` | each one's words, the furthest first |
+
+What each settles, its `terms`, is settled by the furthest that settles it. A
+nearer one that says otherwise is listed in `conflicts`, and the parent's
+tests fail on it.
+
+A clause of a standard agreement says which agreement, and what it is asked
+as there, as `clause_of`. The agreement's package answers as the clause named
+by the `clause` fact does, and each clause binds the one the agreement is
+with.
+
+Some facts the documents answer by themselves: whether a budget has every part
+can be read from the budget. A service's own policies keep those as `known`, by
+each fact's id, at the standard's name with `facts` for `policies`, as
+`data.org.fairgarden.finances.facts.budget.known["has-every-part"]`, worked out
+from each organization's documents. The standard's package fills in any of them
+a service was not told, and what it is told wins.
+
 ## Tests
 
-Each service's tests run on its own rules, so they check its defaults; the
-organization's then run on everything together:
+Each service's tests run on its own rules, so they check its defaults; each
+parent's on the layers beneath it; the organization's then on everything
+together. Then each parent's run again, with the organization on top, to
+show nothing it added took anything away:
 
 ```bash
 fg-dist policy test     # in a distribution
 fg-policy test --base apps/members/policies --dir policies
+fg-policy test --parent parents/trust/policies --dir policies
 ```
+
+When a parent's own tests run, it is the organization: what it says for
+itself alone answers its standards. With the organization on top, only what
+binds those that follow it does, so a test run again there asks a standard
+only for what binds them. A parent tests what it says for itself alone through
+its own package: `data.handbook.trust.policies.approval`, not the standard's.

@@ -69,13 +69,15 @@ pnpm add @fairgarden/policy
 | `@fairgarden/policy/drizzle` | decision log and revision tables, for Drizzle over Postgres |
 | `@fairgarden/policy/build` | building and testing layers, for tools |
 
-It also installs `fg-policy`, which builds and tests policy with the
-[opa CLI](https://www.openpolicyagent.org/docs/#1-download-opa), fetching a
-pinned release when there is none:
+It also installs `fg-policy`, which builds, tests and lints policy with the
+[opa CLI](https://www.openpolicyagent.org/docs/#1-download-opa) and
+[Regal](https://www.openpolicyagent.org/projects/regal), fetching a pinned
+release of either when there is none:
 
 ```bash
 fg-policy build --base 'apps/*/policies'   # policies/, on every service's own
 fg-policy test --base 'apps/*/policies'
+fg-policy lint --base 'apps/*/policies'    # as the repository's .regal/config.yaml says
 fg-policy keygen                           # for a bundle that leaves the repository
 fg-policy inspect policies.tar.gz
 ```

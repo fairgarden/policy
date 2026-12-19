@@ -41,7 +41,7 @@ describe('layers', () => {
 
   it('are laid out together, the organization’s settings winning', () => {
     const into = mkdtempSync(path.join(tmpdir(), 'fg-policy-assembled-'))
-    const sources = assemble(findLayers('policies', ['apps/*/policies'], root), into)
+    const { sources } = assemble(findLayers('policies', ['apps/*/policies'], root), into)
 
     expect(JSON.parse(readFileSync(path.join(into, 'example/id/settings/data.json'), 'utf8'))).toEqual({
       hours: 10,
@@ -91,7 +91,7 @@ describe('layers', () => {
     symlinkSync(path.join(linked, 'shared'), path.join(linked, 'policies/example/shared'))
 
     const into = mkdtempSync(path.join(tmpdir(), 'fg-policy-assembled-'))
-    const sources = assemble(findLayers('policies', [], linked), into)
+    const { sources } = assemble(findLayers('policies', [], linked), into)
     expect(sources.map((source) => source.name)).toEqual([
       'sources/policies/example/bylaws.rego.txt',
       'sources/policies/example/shared/shared.rego.txt',

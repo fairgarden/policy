@@ -1,12 +1,17 @@
 # What a members service that runs the organization's governance would ship:
 # the questions it asks about voting, removing members and filling offices.
 # Not members' own rules — the base the bylaws in ../organization build on.
+
+# METADATA
+# title: Governance
+# description: Who may vote, and what it takes to remove a member or fill an office.
 package fairgarden.members.governance
 
 import rego.v1
 
 # METADATA
 # title: Who may vote
+# description: A member may vote once nothing the organization requires of voters is missing.
 # entrypoint: true
 voting := {"allow": count(unmet_voting) == 0, "reasons": unmet_voting}
 
@@ -14,6 +19,7 @@ voting := {"allow": count(unmet_voting) == 0, "reasons": unmet_voting}
 
 # METADATA
 # title: Removing a member
+# description: A member is removed once nothing the organization requires for it is missing.
 # entrypoint: true
 remove := {"allow": count(unmet_removal) == 0, "reasons": unmet_removal}
 
@@ -23,6 +29,7 @@ remove := {"allow": count(unmet_removal) == 0, "reasons": unmet_removal}
 
 # METADATA
 # title: Filling an office
+# description: Somebody fills an office once nothing the organization requires for it is missing.
 # entrypoint: true
 appoint := {"allow": count(unmet_appointment) == 0, "reasons": unmet_appointment}
 
@@ -32,19 +39,19 @@ appoint := {"allow": count(unmet_appointment) == 0, "reasons": unmet_appointment
 
 # Nothing, until an organization adds to them.
 unmet_voting[requirement] := reason if {
-	false
+	false # regal ignore:constant-condition
 	requirement := ""
 	reason := ""
 }
 
 unmet_removal[requirement] := reason if {
-	false
+	false # regal ignore:constant-condition
 	requirement := ""
 	reason := ""
 }
 
 unmet_appointment[requirement] := reason if {
-	false
+	false # regal ignore:constant-condition
 	requirement := ""
 	reason := ""
 }
