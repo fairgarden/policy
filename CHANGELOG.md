@@ -1,5 +1,7 @@
 # Changelog
 
+## 0.1.0-alpha.4
+
 ## 0.1.0-alpha.3
 
 - `fg-policy lint` checks a layer's Rego in opa's strict mode, with Regal and with markdownlint, reading the repository's own `.regal/config.yaml` and `.markdownlint.jsonc`. The build writes each standard a decision answers, refuses a layer that writes into a parent's package, and runs a parent's tests again with the organization on top. WebAssembly decisions get `time.now_ns` and `time.date`, and the Regal rule `decision-described` ships in `regal/` ([#13](https://github.com/fairgarden/policy/pull/13))
