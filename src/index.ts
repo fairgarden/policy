@@ -11,6 +11,7 @@ export { disclose, type DisclosedPackage, type Disclosure, type RelatedResource 
 export type { Layer } from './layers.ts'
 export { policySourceFromEnv } from './env.ts'
 export { DEPLOYMENT_BUNDLE, deploymentBundle } from './deployment.ts'
+export { BUILTINS } from './builtins.ts'
 
 export interface PolicyOptions<D extends Decisions> {
   /** The Rego package the decisions are rules in, as a path or dotted: `fairgarden/id`. */

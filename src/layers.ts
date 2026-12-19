@@ -2,6 +2,8 @@ import { copyFileSync, existsSync, globSync, mkdirSync, readdirSync, readFileSyn
 import path from 'node:path'
 import type { Manifest } from './bundle.ts'
 import { sourcePath } from './bundle.ts'
+import { annotationsIn, linkedRego, LinkError, type RegoText } from './standards.ts'
+import { pathOf, segmentsOf } from './packages.ts'
 
 /**
  * An organization's policy is built in layers, so that upgrading a service
@@ -19,7 +21,10 @@ import { sourcePath } from './bundle.ts'
  *
  * Rego from every layer is compiled together, so the organization's files
  * add to a service's rules in the same package. Settings are merged, the
- * organization's winning.
+ * organization's winning. A package a parent writes, beyond the services',
+ * is the parent's: the organization adds rules of its own beside it, never
+ * into it. Each standard a policy says it answers is written by the build,
+ * from every layer's answers: see `standards.ts`.
  */
 export interface Layer {
   /** Where it was, relative to where the bundle was built: `apps/id/policies`. */
@@ -151,43 +156,125 @@ const merge = (under: unknown, over: unknown): unknown =>
       )
     : over
 
+/** Where the build writes each standard's package, among the layers. */
+const LINKED = 'standards'
+
+const asPath = pathOf
+
+/**
+ * Whether a file in `pkg`, defining rules named `heads`, writes into `owned`:
+ * a package at it or under it, or one above it with a rule that reaches into
+ * it, as `budget.allow := true` in `handbook.trust.policies` reaches into
+ * `handbook.trust.policies.budget`. Names are compared as Rego reads them.
+ */
+const writesInto = (pkg: string, heads: readonly string[], owned: string): boolean => {
+  const [mine, theirs] = [segmentsOf(pkg), segmentsOf(owned)]
+  if (theirs.every((segment, at) => mine[at] === segment)) return true
+  return mine.length < theirs.length && mine.every((segment, at) => theirs[at] === segment) && heads.includes(theirs[mine.length])
+}
+
+/**
+ * The packages each layer writes, and where: each package a parent writes,
+ * beyond those a service does, is the parent's, and no layer after it may
+ * write into it, by any name or any rule.
+ */
+const checkOwnership = (layers: ReadonlyArray<Layer & { dir: string }>, texts: readonly RegoText[]) => {
+  const services = new Set<string>()
+  const owner = new Map<string, { layer: number; file: string }>()
+  const read = texts.flatMap(({ layer, file, text }) => {
+    const { pkg, heads } = annotationsIn(text)
+    return pkg ? [{ layer, file, pkg, heads }] : []
+  })
+  for (const { layer, pkg } of read) if (layers[layer].role === 'base') services.add(pkg)
+  for (const { layer, file, pkg, heads } of read) {
+    if (layers[layer].role === 'base' || services.has(pkg)) continue
+    for (const [owned, first] of owner) {
+      if (first.layer !== layer && layers[first.layer].role === 'parent' && writesInto(pkg, heads, owned)) {
+        throw new LinkError(
+          `${file} writes into ${owned}, which ${layers[first.layer].path} wrote first (${first.file}). What a policy follows is as it was written: write rules of your own, in a package of your own, beside it.`
+        )
+      }
+    }
+    if (!owner.has(pkg)) owner.set(pkg, { layer, file })
+  }
+  return { written: new Set([...services, ...owner.keys()]), services, read }
+}
+
 /**
  * Lay the layers out in `into`, ready for `opa build` or `opa test`: each
- * layer's Rego under its own path, settings merged at theirs, and the
- * organization's `.manifest` naming the layers. Tests come only from the
- * last layer, and only when asked for: the layers beneath it are what its
- * tests were written against, and a layer on top may change what they check.
+ * layer's Rego under its own path, settings merged at theirs, each standard's
+ * package as the layers answer it, and the organization's `.manifest` naming
+ * the layers, with the roots of every one it follows. Tests come only from one
+ * layer, and only when asked for: the last, by default. The layers beneath it
+ * are what its tests were written against; `testsOf` runs a parent's again,
+ * on top of what follows it, to show that nothing there changed what it says.
  *
- * Returns where each layer's Rego is to be kept as written.
+ * Returns where each layer's Rego is to be kept as written, the standards'
+ * packages as the build wrote them among it; and the folder in `into` those
+ * are in, if it wrote any.
  */
 export const assemble = (
   layers: Array<Layer & { dir: string }>,
   into: string,
-  { tests = false, commit }: { tests?: boolean; commit?: string } = {}
-): Array<{ name: string; from: string }> => {
+  { tests = false, testsOf = layers.length - 1, commit }: { tests?: boolean; testsOf?: number; commit?: string } = {}
+): { sources: Array<{ name: string; from: string }>; linked?: string } => {
   const data = new Map<string, unknown>()
   const sources: Array<{ name: string; from: string }> = []
+  const texts: RegoText[] = []
   let manifest: Manifest = {}
+  const followedRoots: string[] = []
+  // Whichever layer is on top is the organization here, as a parent is when its own tests run on what it follows: what it says for itself counts.
+  const roleOf = (index: number) => (index === layers.length - 1 && layers[index].role !== 'base' ? 'organization' : layers[index].role)
 
-  for (const layer of layers) {
+  for (const [index, layer] of layers.entries()) {
+    const role = roleOf(index)
     for (const file of filesIn(layer.dir)) {
       const from = path.join(layer.dir, file)
       const base = path.posix.basename(file)
       if (file === '.manifest') {
-        if (layer.role === 'organization') manifest = JSON.parse(readFileSync(from, 'utf8')) as Manifest
+        const read = JSON.parse(readFileSync(from, 'utf8')) as Manifest
+        if (role === 'organization') manifest = read
+        else if (role === 'parent' && Array.isArray(read.roots)) followedRoots.push(...read.roots)
       } else if (base === 'data.json') {
         data.set(file, merge(data.get(file), JSON.parse(readFileSync(from, 'utf8'))))
       } else if (base === 'data.yaml' || base === 'data.yml') {
         throw new Error(`${layer.path}/${file}: write settings as data.json, so layers can be merged.`)
       } else if (file.endsWith('.rego')) {
         const isTest = file.endsWith('_test.rego')
-        if (isTest && !(tests && layer === layers.at(-1))) continue
+        if (isTest && !(tests && index === testsOf)) continue
         const to = path.join(into, layer.path, file)
         mkdirSync(path.dirname(to), { recursive: true })
         copyFileSync(from, to)
-        if (!isTest) sources.push({ name: sourcePath(`${layer.path}/${file}`), from })
+        if (!isTest) {
+          sources.push({ name: sourcePath(`${layer.path}/${file}`), from })
+          texts.push({ layer: index, role, file: `${layer.path}/${file}`, text: readFileSync(from, 'utf8') })
+        }
       }
     }
+  }
+
+  // Each standard's package, from what every layer says it answers; never one a layer writes itself.
+  const { written, services, read } = checkOwnership(layers, texts)
+  const linked = linkedRego(texts)
+  let linkedDir = LINKED
+  for (let n = 2; layers.some((layer) => layer.path === linkedDir || layer.path.startsWith(`${linkedDir}/`)); n += 1) linkedDir = `${LINKED}-${n}`
+  for (const { pkg, text } of linked) {
+    const reaching = read.some((file) => !services.has(file.pkg) && writesInto(file.pkg, file.heads, pkg))
+    if (written.has(pkg) || reaching) {
+      throw new LinkError(`${pkg} is written by a layer, and is a standard the build writes from what answers it. Say custom.standard on the policy that answers it instead.`)
+    }
+    const file = `${linkedDir}/${asPath(pkg)}.rego`
+    mkdirSync(path.dirname(path.join(into, file)), { recursive: true })
+    writeFileSync(path.join(into, file), text)
+    sources.push({ name: sourcePath(file), from: path.join(into, file) })
+  }
+
+  // The organization's roots, with those of each it follows, and of what else is in the bundle: each service's packages, and each standard the build wrote.
+  if (Array.isArray(manifest.roots)) {
+    const roots = [...new Set([...manifest.roots, ...followedRoots])]
+    const covered = (pkg: string) => roots.some((root) => root === '' || asPath(pkg) === root || asPath(pkg).startsWith(`${root}/`))
+    for (const pkg of [...services, ...linked.map((file) => file.pkg)].sort((a, b) => a.length - b.length || (a < b ? -1 : 1))) if (!covered(pkg)) roots.push(asPath(pkg))
+    manifest = { ...manifest, roots }
   }
 
   for (const [file, value] of data) {
@@ -206,5 +293,5 @@ export const assemble = (
       },
     })
   )
-  return sources
+  return { sources, ...(linked.length > 0 ? { linked: path.join(into, linkedDir) } : {}) }
 }

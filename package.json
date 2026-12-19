@@ -31,13 +31,18 @@
       "types": "./dist/build.d.ts",
       "default": "./dist/build.js"
     },
+    "./lint": {
+      "types": "./dist/lint.d.ts",
+      "default": "./dist/lint.js"
+    },
     "./package.json": "./package.json"
   },
   "bin": {
     "fg-policy": "dist/cli.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "regal"
   ],
   "scripts": {
     "build": "tsc",
@@ -53,6 +58,7 @@
   "dependencies": {
     "@open-policy-agent/opa-wasm": "^1.10.0",
     "jose": "^6.3.0",
+    "markdownlint-cli2": "^0.24.2",
     "yaml": "^2.9.1"
   },
   "devDependencies": {

@@ -6,6 +6,8 @@ import rego.v1
 
 signoff(name, voting) := {"by": {"name": name, "voting": voting}}
 
+electing(office, votes) := {"office": office, "candidate": {"name": "ada"}, "election": {"votes": votes}}
+
 test_an_event_needs_two_voting_members if {
 	one := events.approve with input as {"event": {"id": "e1"}, "signoffs": [signoff("ada", true), signoff("bo", false)]}
 	not one.allow
@@ -15,7 +17,8 @@ test_an_event_needs_two_voting_members if {
 }
 
 test_signing_twice_counts_once if {
-	not events.approve.allow with input as {"event": {"id": "e1"}, "signoffs": [signoff("ada", true), signoff("ada", true)]}
+	twice := [signoff("ada", true), signoff("ada", true)]
+	not events.approve.allow with input as {"event": {"id": "e1"}, "signoffs": twice}
 }
 
 test_voting_takes_25_volunteer_hours if {
@@ -33,9 +36,9 @@ test_removal_takes_half_the_voters if {
 }
 
 test_an_officer_needs_a_majority if {
-	tied := governance.appoint with input as {"office": "secretary", "candidate": {"name": "ada"}, "election": {"votes": {"ada": 5, "bo": 5}}}
+	tied := governance.appoint with input as electing("secretary", {"ada": 5, "bo": 5})
 	tied.reasons == {"majority": "ada won 5 of 10 votes cast: not a majority."}
 
-	governance.appoint.allow with input as {"office": "secretary", "candidate": {"name": "ada"}, "election": {"votes": {"ada": 6, "bo": 4}}}
-	not governance.appoint.allow with input as {"office": "treasurer", "candidate": {"name": "ada"}, "election": {"votes": {"ada": 6}}}
+	governance.appoint.allow with input as electing("secretary", {"ada": 6, "bo": 4})
+	not governance.appoint.allow with input as electing("treasurer", {"ada": 6})
 }

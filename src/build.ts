@@ -87,7 +87,7 @@ export const buildBundle = async (options: BuildOptions): Promise<{ bundle: Bund
   let files: Map<string, Uint8Array>
   try {
     const assembled = path.join(scratch, 'policies')
-    const sources = assemble(options.layers, assembled, { commit: commitOf(organization.dir) })
+    const { sources } = assemble(options.layers, assembled, { commit: commitOf(organization.dir) })
     const version = options.version ?? versionNear(organization.dir)
     const revision = options.revision ?? `${version ? `${version}+` : ''}${digestOf(assembled)}`
 
@@ -114,7 +114,10 @@ export const buildBundle = async (options: BuildOptions): Promise<{ bundle: Bund
 
 /**
  * Each base's tests on its own rules; each parent's on the layers beneath it;
- * then the organization's on all of them.
+ * then the organization's on all of them. Then each parent's again, on top of
+ * everything: what it expects still holds with what follows it in place, so
+ * an organization can add to what it follows, and its tests show it took
+ * nothing away.
  */
 export const testLayers = async (layers: Array<Layer & { dir: string }>, log: (line: string) => void = console.log) => {
   for (const layer of layers.filter((candidate) => candidate.role === 'base')) {
@@ -122,20 +125,29 @@ export const testLayers = async (layers: Array<Layer & { dir: string }>, log: (l
     await opa(['test', layer.dir, '-v'])
   }
   const bases = layers.filter((layer) => layer.role === 'base')
-  const stacks = layers
-    .map((layer, index) => ({ layer, beneath: layers.slice(0, index + 1) }))
-    .filter(({ layer }) => layer.role !== 'base')
-  for (const { layer, beneath } of stacks) {
+  const run = async (stack: Array<Layer & { dir: string }>, testsOf: number, said: string) => {
     const scratch = mkdtempSync(path.join(tmpdir(), 'fg-policy-'))
     try {
-      assemble(beneath, scratch, { tests: true })
-      if (beneath.length > 1) log(`\n${layer.path}, on top of ${beneath.length - 1 === bases.length ? 'them' : 'the layers beneath it'}:`)
+      assemble(stack, scratch, { tests: true, testsOf })
+      if (said) log(said)
       await opa(['test', scratch, '-v'])
     } finally {
       rmSync(scratch, { recursive: true, force: true })
     }
   }
+  for (const [index, layer] of layers.entries()) {
+    if (layer.role === 'base') continue
+    const beneath = layers.slice(0, index + 1)
+    await run(beneath, index, beneath.length > 1 ? `\n${layer.path}, on top of ${beneath.length - 1 === bases.length ? 'them' : 'the layers beneath it'}:` : '')
+  }
+  const own = layers.at(-1)!
+  for (const [index, layer] of layers.entries()) {
+    if (layer.role !== 'parent') continue
+    await run(layers, index, `\n${layer.path} again, with ${own.path} on top: what it expects still holds.`)
+  }
 }
 
 export { findLayers, type Layer } from './layers.ts'
 export { findOpa, OPA_VERSION, OpaFailed } from './opa.ts'
+export { answersIn, linkedRego, LinkError, standardPackage, STANDARD_NAME } from './standards.ts'
+export { REGAL_VERSION } from './regal.ts'

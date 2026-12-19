@@ -1,15 +1,17 @@
 # Commands
 
-`fg-policy` builds, tests, signs and checks a policy.
+`fg-policy` builds, tests, lints, signs and checks a policy.
 
 In a distribution,
 [`fg-dist policy`](https://github.com/fairgarden/distribution) finds the layers
 and calls it; call it yourself for a service on its own, or a policy outside a
 distribution.
 
-Building and testing use the opa CLI at `OPA`, or on the `PATH`, or else fetch
-a pinned release of it, checked against its known SHA-256, into
-`node_modules/.cache/fg-policy`.
+Building, testing and linting use the opa CLI at `OPA`, or on the `PATH`, or
+else fetch a pinned release of it, checked against its known SHA-256, into
+`node_modules/.cache/fg-policy`. Linting takes
+[Regal](https://www.openpolicyagent.org/projects/regal) the same way, at
+`REGAL`.
 
 ## `build`
 
@@ -20,7 +22,10 @@ fg-policy build [--dir DIR] [--base DIR…] [--parent DIR…] [--out FILE]
 
 Builds `DIR` (default `policies/`) on top of each `--parent` and each `--base`
 (a directory, or a glob such as `'apps/*/policies'`) into one bundle, written
-to `FILE` (default `DIR.tar.gz`), and describes it.
+to `FILE` (default `DIR.tar.gz`), and describes it. It writes each standard's
+package from the policies that say they answer it, in every layer, and
+refuses a layer that writes into a package a parent wrote: see
+[Layers](/overview/layers).
 
 The revision is `VERSION` (default: the version in the nearest `package.json`)
 and a digest of the rules and settings; or `REV`, whole. The commit comes from
@@ -36,7 +41,54 @@ id defaults to the key's RFC 7638 thumbprint.
 fg-policy test [--dir DIR] [--base DIR…] [--parent DIR…]
 ```
 
-Runs each base's tests on its own rules, then `DIR`'s tests on all of them.
+Runs each base's tests on its own rules, each parent's on the layers beneath
+it, then `DIR`'s tests on all of them; then each parent's again, with `DIR` on
+top, to show it took nothing away.
+
+## `lint`
+
+```bash
+fg-policy lint [--dir DIR] [--base DIR…] [--parent DIR…]
+```
+
+Checks that `DIR` compiles on top of every layer beneath it, and in opa's
+strict mode, what Regal finds in it, and what
+[markdownlint](https://github.com/DavidAnson/markdownlint) finds in its
+Markdown. Only `DIR`'s own files are judged: the
+layers beneath are read for what `DIR` refers to, but what they have to answer
+for is their modules' to fix, in their own repositories. Anything that does not
+compile, in any layer, stops it. Any error fails it.
+
+markdownlint reads the repository's own configuration too, as its editor
+extension does: the nearest `.markdownlint.jsonc`, `.markdownlint-cli2.jsonc`
+or another of the names it reads, above `DIR`, or else every rule as it comes,
+from the repository's root. A distribution's starts as `fg-dist policy setup`
+writes it, letting a policy's comments have the same headings under each
+policy, and a heading run past 80, since Markdown cannot break one.
+
+Regal reads the repository's own configuration: the nearest
+`.regal/config.yaml` above `DIR`, and the rules in `.regal/rules/` beside it,
+the modules' among them (`fg-dist policy setup` copies each module's there),
+as Regal in an editor finds them, so what the editor marks is what this fails
+on. `fg-policy` has no configuration of its own. A distribution's starts as
+[`fg-dist policy setup`](https://github.com/fairgarden/distribution) writes it,
+turning off one rule an organization's policy cannot keep,
+`directory-package-mismatch`, since its rules go into the packages its
+services ask wherever they are kept, and leaving out of `unresolved-import`
+and `unresolved-reference` what only the build puts beside them, as each
+standard's package. `lint` gives Regal those packages as the build writes
+them, but an editor never sees them. Long words keep to `line-length` in a
+rule's METADATA: YAML folds a line break inside them into a space, as Markdown
+does, and the rule reads them with `rego.metadata.rule()`, which opa reads as
+it compiles.
+
+```text
+policies/example/id.rego:5:12  error  Prefer to use `object.keys`  idiomatic/use-object-keys
+
+idiomatic/use-object-keys: https://www.openpolicyagent.org/projects/regal/rules/idiomatic/use-object-keys
+
+1 error in 1 file.
+```
 
 ## `keygen`
 

@@ -1,6 +1,10 @@
 # What an events service would ship: the question it asks before an event is
 # announced, and a place for the organization's rules. Not a real service —
 # the base the bylaws in ../organization build on.
+
+# METADATA
+# title: Events
+# description: What an event needs before it is announced.
 package fairgarden.events
 
 import rego.v1
@@ -16,8 +20,4 @@ approve := {"allow": count(unmet) == 0, "reasons": unmet}
 #                 the members service's `voting` decision about them
 
 # Nothing, until an organization adds to it.
-unmet[requirement] := reason if {
-	false
-	requirement := ""
-	reason := ""
-}
+unmet[requirement] := reason if some requirement, reason in {}

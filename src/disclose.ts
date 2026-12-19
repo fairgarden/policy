@@ -1,6 +1,7 @@
 import { parse } from 'yaml'
 import { isSourcePath, type Annotations, type Bundle } from './bundle.ts'
 import { COMMIT_KEY, LAYERS_KEY, type Layer } from './layers.ts'
+import { PACKAGE_LINE, segmentsOf } from './packages.ts'
 
 /**
  * A policy, as the people it governs should be able to read it: who signed
@@ -113,8 +114,10 @@ export const disclose = (bundle: Bundle): Disclosure => {
     if (written ? !isSourcePath(file) : !file.endsWith('.rego')) continue
     const path = written ? file.slice('sources/'.length, -'.txt'.length) : file
     const source = Buffer.from(bytes).toString('utf8')
-    const name = /^\s*package\s+([\w.]+)/m.exec(source)?.[1]
-    if (!name) continue
+    const declared = PACKAGE_LINE.exec(source)?.[1]
+    if (!declared) continue
+    // As a path's parts are named, so that it is the package its decisions' entrypoints are in.
+    const name = segmentsOf(declared).join('.')
     // Tests show how the rules behave, but they are not the rules.
     if (name.endsWith('_test')) continue
     const disclosed = packageOf(name)

@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { loadPolicy } from '@open-policy-agent/opa-wasm'
+import { BUILTINS } from './builtins.ts'
 import { readBundle } from './bundle.ts'
 import { disclose, type Disclosure } from './disclose.ts'
 import type { PolicySource } from './types.ts'
@@ -37,7 +38,7 @@ const bundle = async (source: Extract<PolicySource, { engine: 'bundle' }>, fetch
         ? await download(source.source, fetcher)
         : await readFile(source.source)
   const read = await readBundle(archive, source)
-  const policy = await loadPolicy(read.wasm)
+  const policy = await loadPolicy(read.wasm, undefined, BUILTINS)
   policy.setData(read.data as object)
   return {
     revision: read.revision,

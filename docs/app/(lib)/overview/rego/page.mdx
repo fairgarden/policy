@@ -52,6 +52,24 @@ runs each service's tests on its own rules, then the organization's tests on
 everything together. Test what members will be told, not only what is
 allowed: the reasons are part of the answer.
 
+## Linting
+
+```bash
+fg-dist policy lint
+```
+
+checks the organization's rules compile on top of the services', in opa's
+strict mode too, and holds them to
+[Regal](https://www.openpolicyagent.org/projects/regal)'s rules as the
+repository's `.regal/config.yaml` sets them: the same file Regal reads in an
+editor. Rules of your own go in `.regal/rules/`, beside it, where
+`fg-dist policy setup` copies fg-policy's own too: each decision has a title
+and a description, and its package a title, as members read them. The Markdown beside
+the rules, as procedure writes its pages and comments, is held to
+[markdownlint](https://github.com/DavidAnson/markdownlint)'s rules as the
+repository's `.markdownlint.jsonc` sets them, which its editor extension reads
+too.
+
 ## Building
 
 ```bash
