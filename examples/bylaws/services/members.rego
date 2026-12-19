@@ -38,8 +38,20 @@ appoint := {"allow": count(unmet_appointment) == 0, "reasons": unmet_appointment
 # input.election   {votes: {<name>: <count>}}  every candidate's votes
 
 # Nothing, until an organization adds to them.
-unmet_voting[requirement] := reason if some requirement, reason in {}
+unmet_voting[requirement] := reason if {
+	false # regal ignore:constant-condition
+	requirement := ""
+	reason := ""
+}
 
-unmet_removal[requirement] := reason if some requirement, reason in {}
+unmet_removal[requirement] := reason if {
+	false # regal ignore:constant-condition
+	requirement := ""
+	reason := ""
+}
 
-unmet_appointment[requirement] := reason if some requirement, reason in {}
+unmet_appointment[requirement] := reason if {
+	false # regal ignore:constant-condition
+	requirement := ""
+	reason := ""
+}

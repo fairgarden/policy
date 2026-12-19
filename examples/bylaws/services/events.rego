@@ -20,4 +20,8 @@ approve := {"allow": count(unmet) == 0, "reasons": unmet}
 #                 the members service's `voting` decision about them
 
 # Nothing, until an organization adds to it.
-unmet[requirement] := reason if some requirement, reason in {}
+unmet[requirement] := reason if {
+	false # regal ignore:constant-condition
+	requirement := ""
+	reason := ""
+}

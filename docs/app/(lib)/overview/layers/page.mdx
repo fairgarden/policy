@@ -30,7 +30,11 @@ admit := {"allow": count(unmet) == 0, "status": status, "reasons": unmet}
 default status := "active"
 
 # Nothing, until an organization adds to it.
-unmet[requirement] := reason if some requirement, reason in {}
+unmet[requirement] := reason if {
+	false # regal ignore:constant-condition
+	requirement := ""
+	reason := ""
+}
 ```
 
 and an organization's `policies/fairgarden/members/admission.rego`:
