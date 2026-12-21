@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { testLayers } from '../src/build.ts'
 import { assemble, findLayers } from '../src/layers.ts'
 import { annotationsIn, standardPackage } from '../src/standards.ts'
 import { hasOpa } from './helpers/bundles.ts'
@@ -262,6 +263,100 @@ describe.skipIf(!hasOpa)('standards, as the layers answer them', () => {
     )
   })
 
+  it('answer for each tenant, where one bundle serves several, each with documents of its own', () => {
+    const root = trustAndGarden()
+    // Two gardens in one folder, each a tenant's, both following the trust.
+    const gardens = {
+      'handbook/carver': ['carver'],
+      'handbook/serenity': ['serenity'],
+    }
+    mkdirSync(path.join(root, 'gardens/policies/carver'), { recursive: true })
+    mkdirSync(path.join(root, 'gardens/policies/serenity'), { recursive: true })
+    writeFileSync(path.join(root, 'gardens/policies/.manifest'), JSON.stringify({ roots: Object.keys(gardens), metadata: { tenants: gardens } }))
+    writeFileSync(
+      path.join(root, 'gardens/policies/carver/budget.rego'),
+      answering('handbook.carver.policies.budget', 'permission', BUDGET, '{"allow": allow, "reasons": reasons, "missing": []}', '\ndefault allow := false\n\nallow if input.facts.reserve == true\n\nreasons := {} if allow\n\nreasons := {"reserve": "Keep a reserve."} if not allow\n')
+    )
+    writeFileSync(
+      path.join(root, 'gardens/policies/serenity/budget.rego'),
+      answering('handbook.serenity.policies.budget', 'permission', BUDGET, '{"allow": allow, "reasons": reasons, "missing": []}', '\ndefault allow := false\n\nallow if input.facts.voted == true\n\nreasons := {} if allow\n\nreasons := {"voted": "The members vote on it."} if not allow\n')
+    )
+    // And a standard the gardens alone answer, side by side in one layer.
+    const RIGHTS = 'membership.fairgarden.org/policies/member-rights'
+    writeFileSync(path.join(root, 'gardens/policies/carver/rights.rego'), answering('handbook.carver.policies.rights', 'statement', RIGHTS, '{"statement": "Carver’s rights."}'))
+    writeFileSync(path.join(root, 'gardens/policies/serenity/rights.rego'), answering('handbook.serenity.policies.rights', 'statement', RIGHTS, '{"statement": "Serenity’s rights."}'))
+    const into = mkdtempSync(path.join(tmpdir(), 'fg-policy-linked-'))
+    assemble(findLayers('gardens/policies', [], root, ['trust/policies']), into)
+    const budget = (tenant: string | undefined, facts: Record<string, boolean>) => evaluate(into, 'data.org.fairgarden.finances.policies.budget.decision', { ...(tenant ? { tenant } : {}), facts })
+    // Each tenant is held to its own garden's rule, and to the trust's, never to the other garden's.
+    expect(budget('carver', { balanced: true, reserve: true })).toMatchObject({ allow: true })
+    expect(budget('carver', { balanced: true, reserve: false, voted: true })).toMatchObject({ allow: false, reasons: { reserve: 'Keep a reserve.' } })
+    expect(budget('serenity', { balanced: true, voted: true })).toMatchObject({ allow: true })
+    expect(budget('serenity', { balanced: false, voted: true })).toMatchObject({ allow: false, reasons: { balanced: 'It has to balance.' } })
+    // Asked for no tenant, only what every tenant shares answers.
+    expect(budget(undefined, { balanced: true })).toMatchObject({ allow: true })
+    // Each tenant's own answer, once; for no tenant, or one with no documents here, nothing, as where no policy answers it.
+    const rights = (tenant?: string) => evaluate(into, `[d | d := data.${standardPackage(RIGHTS)}.decision]`, tenant ? { tenant } : {}) as unknown as { statement: string; by: unknown[] }[]
+    expect(rights('carver')).toMatchObject([{ statement: 'Carver’s rights.', by: [{ by: 'handbook.carver.policies.rights.decision' }] }])
+    expect(rights('carver')[0].by).toHaveLength(1)
+    expect(rights('serenity')).toMatchObject([{ statement: 'Serenity’s rights.' }])
+    expect(rights()).toEqual([])
+    expect(rights('eleventh')).toEqual([])
+    // Its description says whose each answer is.
+    const written = readFileSync(`${path.join(into, 'standards', ...standardPackage('finances.fairgarden.org/policies/budget').split('.'))}.rego`, 'utf8')
+    expect(written).toContain('handbook.carver.policies.budget.decision, for carver')
+    expect(written).toContain('one for a tenant to that tenant alone')
+    // Two answers for one tenant, in one layer, are one too many.
+    writeFileSync(path.join(root, 'gardens/policies/.manifest'), JSON.stringify({ roots: Object.keys(gardens), metadata: { tenants: { 'handbook/carver': ['carver'], 'handbook/serenity': ['carver', 'serenity'] } } }))
+    expect(() => assemble(findLayers('gardens/policies', [], root, ['trust/policies']), mkdtempSync(path.join(tmpdir(), 'fg-policy-linked-')))).toThrow(/One policy answers a standard, in each layer, for each tenant/)
+    // A list of tenants that is not one is refused, rather than taken for every tenant's.
+    writeFileSync(path.join(root, 'gardens/policies/.manifest'), JSON.stringify({ roots: Object.keys(gardens), metadata: { tenants: { 'handbook/carver': ['carver'], 'handbook/serenity': [] } } }))
+    expect(() => assemble(findLayers('gardens/policies', [], root, ['trust/policies']), mkdtempSync(path.join(tmpdir(), 'fg-policy-linked-')))).toThrow(/metadata.tenants says whose each root is/)
+  })
+
+  it('hold every tenant to what the organization follows, by running its tests again as each one', async () => {
+    const root = trustAndGarden()
+    // The trust's own test of its fiscal year: nothing that follows it settles it otherwise.
+    writeFileSync(
+      path.join(root, 'trust/policies/year_test.rego'),
+      `package handbook.trust.tests.year_test
+
+import data.org.fairgarden.finances.policies["fiscal-year"] as standard
+
+test_year_stands if {
+	answers := [answer | answer := standard.decision with input as {"facts": {}}]
+	every answer in answers {
+		not conflicted(answer)
+	}
+}
+
+conflicted(answer) if count(answer.conflicts) > 0
+`
+    )
+    const gardens = { 'handbook/carver': ['carver'], 'handbook/serenity': ['serenity'] }
+    mkdirSync(path.join(root, 'gardens/policies/carver'), { recursive: true })
+    mkdirSync(path.join(root, 'gardens/policies/serenity'), { recursive: true })
+    writeFileSync(path.join(root, 'gardens/policies/.manifest'), JSON.stringify({ roots: Object.keys(gardens), metadata: { tenants: gardens } }))
+    const year = (ns: string, month: number) => answering(`handbook.${ns}.policies.year`, 'statement', 'finances.fairgarden.org/policies/fiscal-year', `{"statement": "Its year.", "terms": {"starts_in": ${month}}}`)
+    writeFileSync(path.join(root, 'gardens/policies/carver/year.rego'), year('carver', 1))
+    writeFileSync(path.join(root, 'gardens/policies/serenity/year.rego'), year('serenity', 1))
+    const said: string[] = []
+    const layers = () => findLayers('gardens/policies', [], root, ['trust/policies'])
+    await testLayers(layers(), (line) => said.push(line))
+    // Run again as each tenant, beside the run that names none.
+    expect(said.filter((line) => line.includes('trust/policies again'))).toEqual([
+      expect.stringMatching(/with gardens\/policies on top: what it expects/),
+      expect.stringMatching(/asked as carver: what it expects still holds for carver/),
+      expect.stringMatching(/asked as serenity: what it expects still holds for serenity/),
+    ])
+    // A tenant that settles it otherwise fails the trust's test, though asked for no tenant nothing does.
+    writeFileSync(path.join(root, 'gardens/policies/carver/year.rego'), year('carver', 7))
+    const into = mkdtempSync(path.join(tmpdir(), 'fg-policy-linked-'))
+    assemble(findLayers('gardens/policies', [], root, ['trust/policies']), into)
+    expect(evaluate(into, 'data.org.fairgarden.finances.policies["fiscal-year"].decision', { facts: {} })).toMatchObject({ conflicts: [] })
+    await expect(testLayers(layers(), () => {})).rejects.toThrow(/opa/)
+  })
+
   it('ask an agreement clause by clause', () => {
     const clause = (pkg: string, as: string, allow: string) => `package ${pkg}
 
@@ -288,6 +383,34 @@ decision := {"allow": ${allow}, "reasons": {}, "missing": []}
     // A clause both answer is put together as a standard is.
     expect(ask({ clause: 'checks', payable_to_trust: true, logged: false })).toMatchObject({ allow: false })
     expect(ask({ clause: 'checks', payable_to_trust: true, logged: true })).toMatchObject({ allow: true })
+    // No clause it has, and it says so.
+    expect(ask({ clause: 'grants' })).toEqual({ missing: ['clause'] })
+  })
+
+  it('give no decision for a clause that only tenants answer, asked as one that does not', () => {
+    const clause = (pkg: string) => `package ${pkg}
+
+# METADATA
+# entrypoint: true
+# custom:
+#   kind: permission
+#   clause_of:
+#     "finances.fairgarden.org/policies/fiscal-sponsorship-agreement": ["deposits"]
+decision := {"allow": true, "reasons": {}, "missing": []}
+`
+    const tenants = { 'handbook/carver': ['carver'], 'handbook/serenity': ['serenity'] }
+    const root = tree({
+      'gardens/policies/.manifest': JSON.stringify({ roots: Object.keys(tenants), metadata: { tenants } }),
+      'gardens/policies/carver/deposits.rego': clause('handbook.carver.policies.deposits'),
+      'gardens/policies/serenity/.keep': '',
+    })
+    const into = mkdtempSync(path.join(tmpdir(), 'fg-policy-linked-'))
+    assemble(findLayers('gardens/policies', [], root, []), into)
+    const ask = (input: Record<string, unknown>) => evaluate(into, '[d | d := data.org.fairgarden.finances.policies["fiscal-sponsorship-agreement"].decision]', input)
+    expect(ask({ tenant: 'carver', facts: { clause: 'deposits' } })).toEqual([{ allow: true, reasons: {}, missing: [] }])
+    // Serenity has said nothing of it: no decision, rather than a fact it was given said to be missing.
+    expect(ask({ tenant: 'serenity', facts: { clause: 'deposits' } })).toEqual([])
+    expect(ask({ tenant: 'serenity', facts: {} })).toEqual([{ missing: ['clause'] }])
   })
 
   it('compile to WebAssembly, and a parent’s tests run again on top of what follows it', () => {

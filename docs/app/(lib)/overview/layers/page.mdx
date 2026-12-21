@@ -143,6 +143,27 @@ What each settles, its `terms`, is settled by the furthest that settles it. A
 nearer one that says otherwise is listed in `conflicts`, and the parent's
 tests fail on it.
 
+### Several organizations in one bundle
+
+One distribution can serve several organizations, as a land trust's service
+for each of its gardens: their documents sit side by side in the
+organization's folder, each under a root of its own, and `.manifest` says
+whose each root is, under `metadata.tenants`:
+
+```json
+{
+  "roots": ["handbook/serenity", "handbook/carver"],
+  "metadata": { "tenants": { "handbook/serenity": ["serenity"], "handbook/carver": ["carver"] } }
+}
+```
+
+A service asks a standard with `tenant` in its input. Each tenant's answer
+applies to that tenant alone, beside every answer the parents give all of
+them; two answers for one tenant in the same layer are one too many, and the
+build refuses them. Asked for no tenant, or one nobody answers for, a
+standard that only tenants answer gives no decision, as where nothing answers
+it, and the service goes by its own rules.
+
 A clause of a standard agreement says which agreement, and what it is asked
 as there, as `clause_of`. The agreement's package answers as the clause named
 by the `clause` fact does, and each clause binds the one the agreement is

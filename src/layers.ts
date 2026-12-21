@@ -2,7 +2,7 @@ import { copyFileSync, existsSync, globSync, mkdirSync, readdirSync, readFileSyn
 import path from 'node:path'
 import type { Manifest } from './bundle.ts'
 import { sourcePath } from './bundle.ts'
-import { annotationsIn, linkedRego, LinkError, type RegoText } from './standards.ts'
+import { annotationsIn, linkedRego, LinkError, tenancyIn, type RegoText } from './standards.ts'
 import { pathOf, segmentsOf } from './packages.ts'
 
 /**
@@ -208,6 +208,8 @@ const checkOwnership = (layers: ReadonlyArray<Layer & { dir: string }>, texts: r
  * layer, and only when asked for: the last, by default. The layers beneath it
  * are what its tests were written against; `testsOf` runs a parent's again,
  * on top of what follows it, to show that nothing there changed what it says.
+ * Where the bundle serves several tenants, `asking` runs them as one of
+ * those: a question that names no tenant is asked as it.
  *
  * Returns where each layer's Rego is to be kept as written, the standards'
  * packages as the build wrote them among it; and the folder in `into` those
@@ -216,7 +218,7 @@ const checkOwnership = (layers: ReadonlyArray<Layer & { dir: string }>, texts: r
 export const assemble = (
   layers: Array<Layer & { dir: string }>,
   into: string,
-  { tests = false, testsOf = layers.length - 1, commit }: { tests?: boolean; testsOf?: number; commit?: string } = {}
+  { tests = false, testsOf = layers.length - 1, commit, asking }: { tests?: boolean; testsOf?: number; commit?: string; asking?: string } = {}
 ): { sources: Array<{ name: string; from: string }>; linked?: string } => {
   const data = new Map<string, unknown>()
   const sources: Array<{ name: string; from: string }> = []
@@ -255,7 +257,9 @@ export const assemble = (
 
   // Each standard's package, from what every layer says it answers; never one a layer writes itself.
   const { written, services, read } = checkOwnership(layers, texts)
-  const linked = linkedRego(texts)
+  // Where the bundle serves several tenants, each with documents of its own, the organization's manifest says whose each root is.
+  const tenancy = tenancyIn(manifest.metadata?.tenants)
+  const linked = linkedRego(texts, tenancy, asking)
   let linkedDir = LINKED
   for (let n = 2; layers.some((layer) => layer.path === linkedDir || layer.path.startsWith(`${linkedDir}/`)); n += 1) linkedDir = `${LINKED}-${n}`
   for (const { pkg, text } of linked) {
