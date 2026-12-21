@@ -1,5 +1,5 @@
 import { parse } from 'yaml'
-import { packageNamed, segmentsOf } from './packages.ts'
+import { packageNamed, pathOf, segmentsOf } from './packages.ts'
 
 /**
  * Standards: questions every organization's policy answers in the same place,
@@ -132,7 +132,51 @@ export interface Answer {
   title?: string
   /** Which layer it is in: its place among them, bases first. */
   layer: number
+  /**
+   * The tenants it answers for, where the bundle serves several, each with
+   * documents of its own: asked with `tenant` in its input, a standard takes
+   * only the answers of that tenant's documents, beside those every tenant
+   * shares. None, for every tenant.
+   */
+  tenants?: readonly string[]
 }
+
+/**
+ * Which tenants each root of a bundle's packages answers for, as its
+ * `.manifest` says under `metadata.tenants`: `{"handbook/carver": ["carver"]}`.
+ */
+export type Tenancy = Readonly<Record<string, readonly string[]>>
+
+/** The tenants a package answers for, by the root it is under; none, for every tenant. */
+export const tenantsOf = (tenancy: Tenancy | undefined, pkg: string): readonly string[] | undefined => {
+  if (!tenancy) return undefined
+  const at = pathOf(pkg)
+  const root = Object.keys(tenancy)
+    .filter((candidate) => at === candidate || at.startsWith(`${candidate}/`))
+    .sort((a, b) => b.length - a.length)[0]
+  return root === undefined ? undefined : tenancy[root]
+}
+
+/** Whether a manifest's `metadata.tenants` says whose each root is. */
+export const isTenancy = (value: unknown): value is Tenancy =>
+  isRecord(value) && Object.values(value).every((tenants) => Array.isArray(tenants) && tenants.length > 0 && tenants.every((tenant) => typeof tenant === 'string' && tenant.length > 0))
+
+/**
+ * A manifest's `metadata.tenants`, where it says any: refused where it says
+ * something else, rather than passed over, so that no root is taken to be
+ * every tenant's by a slip.
+ */
+export const tenancyIn = (value: unknown): Tenancy | undefined => {
+  if (value === undefined) return undefined
+  if (!isTenancy(value)) throw new LinkError('The .manifest\'s metadata.tenants says whose each root is: {"handbook/<namespace>": ["<tenant>", …]}, each with at least one tenant.')
+  return value
+}
+
+/** Whether two answers could both be asked for one tenant: one for every tenant meets any. */
+const overlap = (a: readonly string[] | undefined, b: readonly string[] | undefined) => !a || !b || a.some((tenant) => b.includes(tenant))
+
+/** The test that the tenant asking is one an answer is for, where it is for some. */
+const forTenants = (tenants: readonly string[] | undefined) => (tenants ? `object.get(given, "tenant", null) in {${tenants.map((tenant) => JSON.stringify(tenant)).join(', ')}}` : undefined)
 
 /** A file of Rego in a layer, as it is laid out. */
 export interface RegoText {
@@ -152,14 +196,15 @@ export class LinkError extends Error {
 }
 
 /** Every answer to a standard, and every clause of an agreement, in the layers' Rego. */
-export const answersIn = (files: readonly RegoText[]): { standards: Map<string, Answer[]>; agreements: Map<string, Answer[]> } => {
+export const answersIn = (files: readonly RegoText[], tenancy?: Tenancy): { standards: Map<string, Answer[]>; agreements: Map<string, Answer[]> } => {
   const standards = new Map<string, Answer[]>()
   const agreements = new Map<string, Answer[]>()
   for (const { layer, role, file, text } of files) {
     for (const { pkg, rule, annotation } of annotationsIn(text).annotated) {
       const custom = isRecord(annotation.custom) ? annotation.custom : {}
       if (annotation.entrypoint !== true) continue
-      const said = { pkg, rule, layer, ...(typeof custom.kind === 'string' ? { kind: custom.kind } : {}), ...(typeof annotation.title === 'string' ? { title: annotation.title } : {}) }
+      const tenants = tenantsOf(tenancy, pkg)
+      const said = { pkg, rule, layer, ...(typeof custom.kind === 'string' ? { kind: custom.kind } : {}), ...(typeof annotation.title === 'string' ? { title: annotation.title } : {}), ...(tenants ? { tenants } : {}) }
       // What an organization followed says for itself alone is not the follower's standard.
       if (custom.standard !== undefined && !(role === 'parent' && custom.binds_followers !== true)) {
         if (typeof custom.standard !== 'string' || !STANDARD_NAME.test(custom.standard)) {
@@ -167,8 +212,9 @@ export const answersIn = (files: readonly RegoText[]): { standards: Map<string, 
         }
         const name = custom.standard
         const others = standards.get(name) ?? []
-        const twice = others.find((other) => other.layer === layer)
-        if (twice) throw new LinkError(`${file}: ${pkg}.${rule} and ${twice.pkg}.${twice.rule} both answer ${name}. One policy answers a standard, in each layer.`)
+        // One policy answers a standard in each layer, for each tenant: tenants' own documents, side by side, each answer for theirs.
+        const twice = others.find((other) => other.layer === layer && overlap(other.tenants, tenants))
+        if (twice) throw new LinkError(`${file}: ${pkg}.${rule} and ${twice.pkg}.${twice.rule} both answer ${name}. One policy answers a standard, in each layer, for each tenant.`)
         standards.set(name, [...others, { name, ...said }])
       }
       if (isRecord(custom.clause_of)) {
@@ -206,7 +252,7 @@ const listed = (items: readonly string[]) => (items.length < 2 ? items.join('') 
  * A standard's package, answered by `answers`, bases first. One answer is the
  * standard's as it is; several are put together by their kind.
  */
-export const standardRego = (pkg: string, name: string, answers: readonly Answer[], about = `The standard ${name}`): string => {
+export const standardRego = (pkg: string, name: string, answers: readonly Answer[], about = `The standard ${name}`, asking?: string): string => {
   const ordered = [...answers].sort((a, b) => a.layer - b.layer)
   const kinds = [...new Set(ordered.map((answer) => answer.kind))]
   if (ordered.length > 1 && (kinds.length > 1 || !KINDS.includes(kinds[0] as Kind))) {
@@ -215,16 +261,26 @@ export const standardRego = (pkg: string, name: string, answers: readonly Answer
     )
   }
   const kind = kinds[0]
-  const title = ordered.find((answer) => answer.title)?.title ?? name
   const alias = (index: number) => `answer_${index + 1}`
   const by = (answer: Answer) => `${answer.pkg}.${answer.rule}`
+  // Whether some answer for some tenants only. Where their titles differ, each tenant's is named; the furthest answer that is everybody's names it first.
+  const tenanted = ordered.some((answer) => answer.tenants)
+  const forWhom = (answer: Answer) => (answer.tenants ? `${by(answer)}, for ${listed(answer.tenants)}` : by(answer))
+  const titles = [...new Set(ordered.filter((answer) => answer.tenants && answer.title).map((answer) => answer.title))]
+  const title =
+    ordered.find((answer) => !answer.tenants && answer.title)?.title ??
+    (titles.length > 1 ? listed(ordered.filter((answer) => answer.title).map((answer) => `${answer.title} (${listed(answer.tenants ?? [])})`)) : undefined) ??
+    ordered.find((answer) => answer.title)?.title ??
+    name
   const head = [
     '# METADATA',
     `# title: ${yamlString(title)}`,
     '# description: |-',
     ordered.length === 1
-      ? `#   ${about}, as ${by(ordered[0])} answers it. Written by the build, from the METADATA of the policy that says so.`
-      : `#   ${about}, as each policy that answers it says, the furthest first: ${listed(ordered.map(by))}. Each applies; the ones that follow others can add to what those say, and never take from it. Written by the build, from the METADATA of the policies that say so.`,
+      ? `#   ${about}, as ${forWhom(ordered[0])} answers it. Written by the build, from the METADATA of the policy that says so.`
+      : tenanted
+        ? `#   ${about}, as each policy that answers it says, the furthest first: ${listed(ordered.map(forWhom))}. Each applies to whom it is for, one for a tenant to that tenant alone; the ones that follow others can add to what those say, and never take from it. Written by the build, from the METADATA of the policies that say so.`
+        : `#   ${about}, as each policy that answers it says, the furthest first: ${listed(ordered.map(by))}. Each applies; the ones that follow others can add to what those say, and never take from it. Written by the build, from the METADATA of the policies that say so.`,
     '# custom:',
     `#   standard: ${yamlString(name)}`,
     `#   answered_by: [${ordered.map((answer) => yamlString(by(answer))).join(', ')}]`,
@@ -241,21 +297,41 @@ export const standardRego = (pkg: string, name: string, answers: readonly Answer
     '',
     `worked_out := data.${factsPackage(name)}.known`,
     '',
-    'default given := {}',
-    '',
-    'given := input if is_object(input)',
-    '',
+    ...(asking === undefined
+      ? ['default given := {}', '', 'given := input if is_object(input)', '']
+      : [
+          `# Asked as ${asking} where a question names no tenant: a parent's tests, run again as each tenant.`,
+          `default given := {"tenant": ${JSON.stringify(asking)}}`,
+          '',
+          `given := object.union({"tenant": ${JSON.stringify(asking)}}, input) if is_object(input)`,
+          '',
+        ]),
     'told := object.union(given, {"facts": object.union(worked_out, object.get(given, "facts", {}))})',
     '',
   ]
-  if (ordered.length === 1) return [...head, ...told, ...entry, `decision := answer if answer := ${alias(0)}.${ordered[0].rule} with input as told`, ''].join('\n')
+  const guarded = (answer: Answer, index: number) => {
+    const asked = `answer := ${alias(index)}.${answer.rule} with input as told`
+    const tenants = forTenants(answer.tenants)
+    return tenants ? `{\n\t${tenants}\n\t${asked}\n}` : asked
+  }
+  if (ordered.length === 1) return [...head, ...told, ...entry, `decision := answer if ${guarded(ordered[0], 0)}`, ''].join('\n')
 
-  const layers = ordered.map((answer) => answer.layer + 1)
+  // Each layer once: tenants' answers can share one.
+  const layers = [...new Set(ordered.map((answer) => answer.layer + 1))]
+  // Where every answer is some tenants' only, a tenant none is for, or none, is answered nothing: as where no policy answers it.
+  const forSome = ordered.every((answer) => answer.tenants) ? ' if count(applying) > 0' : ''
+  // Where some answer for some tenants only, how many apply depends on the tenant asking.
   const body = [
     ...told,
+    ...(tenanted
+      ? [
+          '# Which answers apply to the tenant asking: those every tenant shares, and its own.',
+          ...ordered.flatMap((answer, index) => [`applying contains ${index + 1}${answer.tenants ? ` if ${forTenants(answer.tenants)}` : ''}`, '']),
+        ]
+      : []),
     '# Each answer, with the layer it is in: the further the policy, the lower its number.',
     ...ordered.flatMap((answer, index) => [
-      `answers contains {"layer": ${layers[index]}, "by": ${regoString(by(answer))}, "decision": answer} if answer := ${alias(index)}.${answer.rule} with input as told`,
+      `answers contains {"layer": ${answer.layer + 1}, "by": ${regoString(by(answer))}, "decision": answer} if ${guarded(answer, index)}`,
       '',
     ]),
     '# Every answer, the furthest first.',
@@ -293,7 +369,7 @@ export const standardRego = (pkg: string, name: string, answers: readonly Answer
       'default allow := false',
       '',
       'allow if {',
-      `\tcount(answers) == ${ordered.length}`,
+      `\tcount(answers) == ${tenanted ? 'count(applying)' : ordered.length}`,
       '\tevery a in answers {',
       '\t\ta.decision.allow == true',
       '\t}',
@@ -313,7 +389,7 @@ export const standardRego = (pkg: string, name: string, answers: readonly Answer
       '}',
       '',
       ...entry,
-      'decision := {"allow": allow, "reasons": reasons, "missing": missing, "terms": terms, "conflicts": conflicts, "by": by}',
+      `decision := {"allow": allow, "reasons": reasons, "missing": missing, "terms": terms, "conflicts": conflicts, "by": by}${forSome}`,
       ''
     )
   } else if (kind === 'choice') {
@@ -333,7 +409,7 @@ export const standardRego = (pkg: string, name: string, answers: readonly Answer
       'first := approvals[0] if count(missing) == 0',
       '',
       ...entry,
-      'decision := {"outcome": first.outcome, "label": first.label, "authority": object.get(first, "authority", null), "missing": missing, "approvals": approvals, "terms": terms, "conflicts": conflicts, "by": by}',
+      `decision := {"outcome": first.outcome, "label": first.label, "authority": object.get(first, "authority", null), "missing": missing, "approvals": approvals, "terms": terms, "conflicts": conflicts, "by": by}${forSome}`,
       ''
     )
   } else {
@@ -342,7 +418,7 @@ export const standardRego = (pkg: string, name: string, answers: readonly Answer
       `statements := [a.decision.statement | some layer in [${layers.join(', ')}]; some a in answers; a.layer == layer]`,
       '',
       ...entry,
-      'decision := {"statement": concat("\\n\\n", statements), "statements": statements, "terms": terms, "conflicts": conflicts, "by": by}',
+      `decision := {"statement": concat("\\n\\n", statements), "statements": statements, "terms": terms, "conflicts": conflicts, "by": by}${forSome}`,
       ''
     )
   }
@@ -355,17 +431,17 @@ export const standardRego = (pkg: string, name: string, answers: readonly Answer
  * one layer answers is put together as a standard is, in a package of its own
  * under the agreement's.
  */
-export const agreementRego = (name: string, clauses: readonly Answer[]): Array<{ pkg: string; text: string }> => {
+export const agreementRego = (name: string, clauses: readonly Answer[], asking?: string): Array<{ pkg: string; text: string }> => {
   const pkg = standardPackage(name)
   const byAs = new Map<string, Answer[]>()
   for (const clause of clauses) byAs.set(clause.as!, [...(byAs.get(clause.as!) ?? []), clause])
   const files: Array<{ pkg: string; text: string }> = []
   // What each clause is asked as is answered by one package and rule: the clause's own, or one put together here.
   const asked = [...byAs].map(([as, answers], index) => {
-    if (answers.length === 1) return { as, pkg: answers[0].pkg, rule: answers[0].rule }
+    if (answers.length === 1) return { as, pkg: answers[0].pkg, rule: answers[0].rule, tenants: answers[0].tenants }
     const own = `${pkg}.combined.clause_${index + 1}`
-    files.push({ pkg: own, text: standardRego(own, name, answers, `The clause ${as} of the agreement ${name}`) })
-    return { as, pkg: own, rule: 'decision' }
+    files.push({ pkg: own, text: standardRego(own, name, answers, `The clause ${as} of the agreement ${name}`, asking) })
+    return { as, pkg: own, rule: 'decision', tenants: undefined as readonly string[] | undefined }
   })
   const packages = [...new Set(asked.map((clause) => clause.pkg))]
   const alias = new Map(packages.map((clausePkg, index) => [clausePkg, `clause_${index + 1}`]))
@@ -394,17 +470,30 @@ export const agreementRego = (name: string, clauses: readonly Answer[]): Array<{
       '# custom:',
       '#   kind: agreement',
       `#   standard: ${yamlString(name)}`,
-      'default decision := {"missing": ["clause"]}',
+      // Asked for no clause it has, it says so; asked for one a tenant here has not answered, it gives no decision, as a standard does.
+      'decision := {"missing": ["clause"]} if not known_clause',
       '',
-      ...asked.flatMap((clause) => [`decision := ${alias.get(clause.pkg)}.${clause.rule} if input.facts.clause == ${regoString(clause.as)}`, '']),
+      '# Whether it was asked for a clause it has.',
+      'known_clause if clauses[input.facts.clause]',
+      '',
+      ...asked.flatMap((clause) => {
+        const tenants = clause.tenants && `object.get(input, "tenant", ${asking === undefined ? 'null' : JSON.stringify(asking)}) in {${clause.tenants.map((tenant) => JSON.stringify(tenant)).join(', ')}}`
+        const when = `input.facts.clause == ${regoString(clause.as)}`
+        return [tenants ? `decision := ${alias.get(clause.pkg)}.${clause.rule} if {\n\t${when}\n\t${tenants}\n}` : `decision := ${alias.get(clause.pkg)}.${clause.rule} if ${when}`, '']
+      }),
     ].join('\n'),
   })
   return files
 }
 
 /** Every standard's and agreement's package, for the layers' answers: where to put each, by its package, and its text. */
-export const linkedRego = (files: readonly RegoText[]): Array<{ pkg: string; text: string }> => {
-  const { standards, agreements } = answersIn(files)
+/**
+ * Each standard's and agreement's package, from what `files` say they answer.
+ * `asking` is for tests alone: the tenant a question that names none is asked
+ * as, so a parent's tests can be run again as each tenant.
+ */
+export const linkedRego = (files: readonly RegoText[], tenancy?: Tenancy, asking?: string): Array<{ pkg: string; text: string }> => {
+  const { standards, agreements } = answersIn(files, tenancy)
   // A standard whose own package says it answers it is written by hand, as a service writes one it answers for every organization: the build leaves it as it is.
   for (const [name, answers] of [...standards, ...agreements]) {
     const own = answers.find((answer) => answer.pkg === standardPackage(name))
@@ -417,7 +506,7 @@ export const linkedRego = (files: readonly RegoText[]): Array<{ pkg: string; tex
     agreements.delete(name)
   }
   return [
-    ...[...standards].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, answers]) => ({ pkg: standardPackage(name), text: standardRego(standardPackage(name), name, answers) })),
-    ...[...agreements].sort(([a], [b]) => (a < b ? -1 : 1)).flatMap(([name, clauses]) => agreementRego(name, clauses)),
+    ...[...standards].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, answers]) => ({ pkg: standardPackage(name), text: standardRego(standardPackage(name), name, answers, undefined, asking) })),
+    ...[...agreements].sort(([a], [b]) => (a < b ? -1 : 1)).flatMap(([name, clauses]) => agreementRego(name, clauses, asking)),
   ]
 }

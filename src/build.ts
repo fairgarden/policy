@@ -7,6 +7,7 @@ import type { JWK } from 'jose'
 import { readBundle, signFiles, type Bundle } from './bundle.ts'
 import { assemble, type Layer } from './layers.ts'
 import { opa } from './opa.ts'
+import { tenancyIn } from './standards.ts'
 import { tar, untar } from './tar.ts'
 
 /**
@@ -117,7 +118,9 @@ export const buildBundle = async (options: BuildOptions): Promise<{ bundle: Bund
  * then the organization's on all of them. Then each parent's again, on top of
  * everything: what it expects still holds with what follows it in place, so
  * an organization can add to what it follows, and its tests show it took
- * nothing away.
+ * nothing away. Where the organization's documents are several tenants',
+ * each parent's run again as each tenant too, so every tenant's documents
+ * are held to it, not only what the tenants share.
  */
 export const testLayers = async (layers: Array<Layer & { dir: string }>, log: (line: string) => void = console.log) => {
   for (const layer of layers.filter((candidate) => candidate.role === 'base')) {
@@ -125,10 +128,10 @@ export const testLayers = async (layers: Array<Layer & { dir: string }>, log: (l
     await opa(['test', layer.dir, '-v'])
   }
   const bases = layers.filter((layer) => layer.role === 'base')
-  const run = async (stack: Array<Layer & { dir: string }>, testsOf: number, said: string) => {
+  const run = async (stack: Array<Layer & { dir: string }>, testsOf: number, said: string, asking?: string) => {
     const scratch = mkdtempSync(path.join(tmpdir(), 'fg-policy-'))
     try {
-      assemble(stack, scratch, { tests: true, testsOf })
+      assemble(stack, scratch, { tests: true, testsOf, asking })
       if (said) log(said)
       await opa(['test', scratch, '-v'])
     } finally {
@@ -141,10 +144,21 @@ export const testLayers = async (layers: Array<Layer & { dir: string }>, log: (l
     await run(beneath, index, beneath.length > 1 ? `\n${layer.path}, on top of ${beneath.length - 1 === bases.length ? 'them' : 'the layers beneath it'}:` : '')
   }
   const own = layers.at(-1)!
+  const tenants = tenantsIn(own.dir)
   for (const [index, layer] of layers.entries()) {
     if (layer.role !== 'parent') continue
     await run(layers, index, `\n${layer.path} again, with ${own.path} on top: what it expects still holds.`)
+    for (const tenant of tenants) await run(layers, index, `\n${layer.path} again, with ${own.path} on top, asked as ${tenant}: what it expects still holds for ${tenant}.`, tenant)
   }
+}
+
+/** Every tenant the documents in `dir` are for, as its `.manifest` says; none, where they are one organization's. */
+const tenantsIn = (dir: string): string[] => {
+  const file = path.join(dir, '.manifest')
+  if (!existsSync(file)) return []
+  const tenancy = (JSON.parse(readFileSync(file, 'utf8')) as { metadata?: { tenants?: unknown } }).metadata?.tenants
+  const read = tenancyIn(tenancy)
+  return read ? [...new Set(Object.values(read).flat())].sort() : []
 }
 
 export { findLayers, type Layer } from './layers.ts'
