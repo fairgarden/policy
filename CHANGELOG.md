@@ -1,5 +1,7 @@
 # Changelog
 
+## 0.1.0-alpha.5
+
 ## 0.1.0-alpha.4
 
 - One distribution can serve several organizations: `metadata.tenants` in `.manifest` says whose each root is, a standard answers with the documents of the `tenant` in its input beside everything the parents say, and `fg-policy test` runs the parents' tests again as each tenant ([#15](https://github.com/fairgarden/policy/pull/15))
