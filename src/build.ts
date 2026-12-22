@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import type { JWK } from 'jose'
 import { readBundle, signFiles, type Bundle } from './bundle.ts'
+import { openPolicy } from './engines.ts'
 import { assemble, type Layer } from './layers.ts'
 import { opa } from './opa.ts'
 import { tenancyIn } from './standards.ts'
@@ -103,14 +104,18 @@ export const buildBundle = async (options: BuildOptions): Promise<{ bundle: Bund
   const privateKey = options.signingKey ? createPrivateKey(pem(options.signingKey)) : undefined
   if (privateKey) files = await signFiles(files, privateKey, options.keyId)
   const archive = tar(files)
+  const publicKey = privateKey && (createPublicKey(privateKey).export({ format: 'jwk' }) as JWK)
+  const bundle = await readBundle(archive, publicKey ? { publicKey } : { allowUnsigned: true })
+  // Opened as a service will: one it could not run fails here, and is never written.
+  await openPolicy(bundle).catch((cause: unknown) => {
+    throw new Error(`The bundle was built, and no service could load it: ${cause instanceof Error ? cause.message : String(cause)}`, { cause })
+  })
   mkdirSync(path.dirname(options.out), { recursive: true })
   // Whole or not at all: a service copying it meanwhile never gets half.
   const partial = `${options.out}.${process.pid}.partial`
   writeFileSync(partial, archive)
   renameSync(partial, options.out)
-
-  const publicKey = privateKey && (createPublicKey(privateKey).export({ format: 'jwk' }) as JWK)
-  return { bundle: await readBundle(archive, publicKey ? { publicKey } : { allowUnsigned: true }), archive }
+  return { bundle, archive }
 }
 
 /**
