@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { loadPolicy } from '@open-policy-agent/opa-wasm'
 import { BUILTINS } from './builtins.ts'
-import { readBundle } from './bundle.ts'
+import { readBundle, type Bundle } from './bundle.ts'
 import { disclose, type Disclosure } from './disclose.ts'
 import type { PolicySource } from './types.ts'
 
@@ -13,6 +13,26 @@ export interface Engine {
   decides(path: string): boolean
   /** The rules, for the people they govern. Absent when they are held elsewhere. */
   disclosure?: Disclosure
+}
+
+/** WebAssembly's memory comes in pages of this many bytes. */
+const PAGE = 65_536
+/** What opa-wasm starts with by itself: enough for the rules' own working, with next to nothing to say. */
+const WORKING = 5
+
+/**
+ * The memory a policy starts with. Everything it has to say is in the
+ * WebAssembly, and is written to memory before the first answer; so it takes
+ * at most as many pages as that has, beside those it works in. opa states a
+ * least of its own there, which can come out a page too few.
+ */
+const memoryFor = (wasm: Uint8Array) => ({ initial: WORKING + Math.ceil(wasm.byteLength / PAGE) })
+
+/** A bundle's rules, ready to be asked. */
+export const openPolicy = async ({ wasm, data }: Pick<Bundle, 'wasm' | 'data'>) => {
+  const policy = await loadPolicy(wasm, memoryFor(wasm), BUILTINS)
+  policy.setData(data as object)
+  return policy
 }
 
 /** Far more than any policy, gzipped. */
@@ -38,8 +58,7 @@ const bundle = async (source: Extract<PolicySource, { engine: 'bundle' }>, fetch
         ? await download(source.source, fetcher)
         : await readFile(source.source)
   const read = await readBundle(archive, source)
-  const policy = await loadPolicy(read.wasm, undefined, BUILTINS)
-  policy.setData(read.data as object)
+  const policy = await openPolicy(read)
   return {
     revision: read.revision,
     disclosure: disclose(read),
