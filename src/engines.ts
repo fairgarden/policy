@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises'
 import { loadPolicy } from '@open-policy-agent/opa-wasm'
+import { atMost, TooLargeError } from './at-most.ts'
 import { BUILTINS } from './builtins.ts'
 import { readBundle, type Bundle } from './bundle.ts'
 import { disclose, type Disclosure } from './disclose.ts'
@@ -51,12 +52,12 @@ const download = async (url: string, fetcher: typeof fetch): Promise<Uint8Array>
   // A policy server that never answers must not hold every decision with it.
   const response = await fetcher(url, { signal: AbortSignal.timeout(10_000) })
   if (!response.ok) throw new Error(`The policy at ${new URL(url).host} answered ${response.status}`)
-  if (Number(response.headers.get('content-length') ?? 0) > MAX_DOWNLOAD) {
-    throw new Error(`The policy at ${new URL(url).host} is larger than any policy should be.`)
+  try {
+    return new Uint8Array(await atMost(response, MAX_DOWNLOAD).arrayBuffer())
+  } catch (error) {
+    if (error instanceof TooLargeError) throw new Error(`The policy at ${new URL(url).host} is larger than any policy should be.`, { cause: error })
+    throw error
   }
-  const bytes = new Uint8Array(await response.arrayBuffer())
-  if (bytes.byteLength > MAX_DOWNLOAD) throw new Error(`The policy at ${new URL(url).host} is larger than any policy should be.`)
-  return bytes
 }
 
 /** A bundle's bytes, from a URL or a path. */

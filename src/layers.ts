@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, globSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Manifest } from './bundle.ts'
-import { sourcePath } from './bundle.ts'
+import { PAGE, pagePath, sourcePath } from './bundle.ts'
 import { annotationsIn, linkedRego, LinkError, tenancyIn, type RegoText } from './standards.ts'
 import { MINIFIED_KEY } from './minify.ts'
 import { pathOf, segmentsOf } from './packages.ts'
@@ -34,15 +34,21 @@ export interface Layer {
   /** The package it came with, and at which version. */
   package?: string
   version?: string
+  /**
+   * Whether anybody can read it where it is kept, as the build found it: a
+   * public repository. Not said is no.
+   */
+  public?: boolean
 }
 
 /**
  * The manifest's `metadata` keys a build writes: the layers, the commit
- * built, and how it is minified (`MINIFIED_KEY`). The rest of `metadata` is
- * the organization's.
+ * built, which files are not as any repository has them, and how it is
+ * minified (`MINIFIED_KEY`). The rest of `metadata` is the organization's.
  */
 export const LAYERS_KEY = 'layers'
 export const COMMIT_KEY = 'commit'
+export const ADOPTED_KEY = 'adopted'
 
 const packageNear = (from: string): { package?: string; version?: string } => {
   for (let dir = from; ; dir = path.dirname(dir)) {
@@ -91,13 +97,13 @@ export const findLayers = (
   parents: string[] = []
 ): Array<Layer & { dir: string }> => {
   const own = path.resolve(cwd, organization)
-  if (!existsSync(own)) throw new Error(`There is no ${organization} directory.`)
+  if (!existsSync(/* turbopackIgnore: true */ own)) throw new Error(`There is no ${organization} directory.`)
   const dirs = new Set<string>()
   for (const pattern of bases) {
     const matches = /[*?[{]/.test(pattern) ? globSync(pattern, { cwd }).sort() : [pattern]
     for (const match of matches) {
       const dir = path.resolve(cwd, match)
-      if (!existsSync(dir) || !statSync(dir).isDirectory()) throw new Error(`There is no ${match} directory.`)
+      if (!existsSync(/* turbopackIgnore: true */ dir) || !statSync(/* turbopackIgnore: true */ dir).isDirectory()) throw new Error(`There is no ${match} directory.`)
       if (dir !== own) dirs.add(dir)
     }
   }
@@ -214,13 +220,14 @@ const checkOwnership = (layers: ReadonlyArray<Layer & { dir: string }>, texts: r
  * those: a question that names no tenant is asked as it.
  *
  * Returns where each layer's Rego is to be kept as written, the standards'
- * packages as the build wrote them among it; and the folder in `into` those
+ * packages as the build wrote them among it, and each page the rules are read
+ * from; and the folder in `into` those
  * are in, if it wrote any.
  */
 export const assemble = (
   layers: Array<Layer & { dir: string }>,
   into: string,
-  { tests = false, testsOf = layers.length - 1, commit, asking }: { tests?: boolean; testsOf?: number; commit?: string; asking?: string } = {}
+  { tests = false, testsOf = layers.length - 1, commit, adopted = [], asking }: { tests?: boolean; testsOf?: number; commit?: string; adopted?: readonly string[]; asking?: string } = {}
 ): { sources: Array<{ name: string; from: string }>; linked?: string } => {
   const data = new Map<string, unknown>()
   const sources: Array<{ name: string; from: string }> = []
@@ -253,6 +260,12 @@ export const assemble = (
           sources.push({ name: sourcePath(`${layer.path}/${file}`), from })
           texts.push({ layer: index, role, file: `${layer.path}/${file}`, text: readFileSync(from, 'utf8') })
         }
+      } else if (base === PAGE) {
+        // What the rules are read from: opa makes nothing of it, and people do.
+        const to = path.join(into, layer.path, file)
+        mkdirSync(path.dirname(to), { recursive: true })
+        copyFileSync(from, to)
+        sources.push({ name: pagePath(`${layer.path}/${file}`), from })
       }
     }
   }
@@ -289,7 +302,7 @@ export const assemble = (
     writeFileSync(to, JSON.stringify(value))
   }
   // Only the build says a bundle is minified: said of a whole one, it would be asked for less than it has.
-  const { [MINIFIED_KEY]: _minified, ...said } = manifest.metadata ?? {}
+  const { [MINIFIED_KEY]: _minified, [ADOPTED_KEY]: _adopted, ...said } = manifest.metadata ?? {}
   writeFileSync(
     path.join(into, '.manifest'),
     JSON.stringify({
@@ -298,8 +311,9 @@ export const assemble = (
         ...said,
         [LAYERS_KEY]: layers.map(({ dir: _dir, ...layer }) => layer),
         ...(commit ? { [COMMIT_KEY]: commit } : {}),
+        ...(adopted.length > 0 ? { [ADOPTED_KEY]: adopted } : {}),
       },
     })
   )
-  return { sources, ...(linked.length > 0 ? { linked: path.join(into, linkedDir) } : {}) }
+  return { sources, ...(linked.length > 0 ? { linked: path.join(/* turbopackIgnore: true */ into, linkedDir) } : {}) }
 }

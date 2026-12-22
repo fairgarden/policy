@@ -15,7 +15,8 @@ import {
   BundleRejectedError,
 } from '@fairgarden/policy'
 import { decisionLogTable, drizzleLogger, revisionTable, drizzleRevisions, toEntry, newestFirst } from '@fairgarden/policy/drizzle'
-import { buildBundle, testLayers, findLayers, findOpa } from '@fairgarden/policy/build'
+import { receivePolicy, deliveredPolicies, announcePolicy } from '@fairgarden/policy/delivery'
+import { buildBundle, rebuild, testLayers, findLayers, findOpa } from '@fairgarden/policy/build'
 ```
 
 ## `createPolicy(options)`
@@ -68,9 +69,28 @@ its `whole`), or undefined for the built-in rules. See
   compiled module and files, with its signature checked the way OPA checks
   one. Throws `BundleRejectedError` when it is unsigned, changed after it was
   signed, or signed by someone else, unless told to allow that.
-- `disclose(bundle)` — what the policy page shows: revision, commit, signer,
+- `disclose(bundle)` — everything a policy says: revision, commit, signer,
   the organization's `metadata`, layers, and each package's title,
-  description, related resources, decisions and Rego as written.
+  description, related resources, decisions, Rego as written, and the `page.md` it
+  is read from. A file that anybody can read where it is kept is marked `public`,
+  and a package that says it is for nobody else, `withheld`.
+- `forAnyone(disclosure, only, { standards?, tenant?, latest? })` — what a service shows
+  [whoever comes by](/overview/deploying#what-is-not-for-everybody): the packages
+  under `only`, as `['fairgarden/members']`; the policies that name the service as
+  `custom.shown_by`, or name none and answer one of `standards`, each marked
+  `about`; and what those go by that is public. How many files that leaves out is in `withheld`.
+  With the policy as it is now as `latest`, what nobody outside is to read any more is
+  not shown as it was built, either.
+- `pagesIn({ packages, layers })` — those packages as pages to read, the organization's
+  own before a parent's, each with its `title`, its `words` in Markdown, and which
+  `packages` are read from it. `readPage(text)` does one `page.md`: its title, and its
+  words without comments or the links under them.
+- `withLatest(disclosure, latest, only, { standards?, tenant? })` — the same, with the
+  policies marked `about` as they are in `latest`: adopted since the service was
+  deployed.
+- `bundleForAnyone(archive, only, { standards?, tenant?, latest? })` — the same as a bundle, to
+  give to whoever asks: its Rego, or the bundle it was given, where that is nothing
+  more.
 - `deploymentBundle()` and `deploymentMinified()` — the bytes of
   `.policy/policies.tar.gz` and `.policy/policies.min.tar.br` in the working
   directory, if there are any.
@@ -83,8 +103,50 @@ From `@fairgarden/policy/build`, which needs Node and the opa CLI:
 - `buildBundle({ layers, out, version?, revision?, signingKey?, keyId?, minify?, split? })` —
   builds and writes the bundle, and returns it read back; with `minified`, and
   each namespace's in `parts`, where those were asked for.
+- `isPublic(dir, source?)` — whether anybody can read what is in `dir` where it is
+  kept: the submodule or package it came with, the repository a host builds, or
+  every remote git has. `source` is where it says it is, for where nothing else does.
+- `rebuild({ from, change, manifest?, opa? })` — a bundle built already, compiled
+  again with something else in it. `from` is its bytes, or what `sourcesOf` keeps
+  of it; `change` is given its Rego and data by path, and returns what it is
+  now, with `layers` where it adds one. Returns the `revision`, and `whole()`
+  and `minified(only?)`, each compiled when asked for.
 - `testLayers(layers)` — each base's tests, then the organization's on all.
 - `findOpa()` — the opa CLI, fetched when there is none.
+
+## Delivery
+
+From `@fairgarden/policy/delivery`: see
+[What is adopted since](/overview/deploying#what-is-adopted-since). For a
+service:
+
+- `receivePolicy(request, { tenant, audience, issuer, only?, store })` — answers
+  a delivery: checks who sent it, fetches the bundle, opens it, and keeps it.
+  `audience` is the service's own URL, `issuer` the keeper's, and `only` the
+  packages it asks, as paths.
+- `deliveredPolicies({ store })` — `sourceFor(from)`, what a service decides
+  by, for `createPolicy`; undefined until something has come. `look(from)`
+  asks the keeper for whatever is newer, once in a while.
+
+For the keeper:
+
+- `announcePolicy({ issuer, key, to, version, adoptedAt, typ?, fetch? })` — tells one
+  service, and returns what it answered. With `typ: DOCUMENTS_TOKEN_TYPE` it is told of
+  documents, with a token that fetches no bundle. `fetch` is what to reach it with,
+  where its address is somebody else's to say.
+- `readBundleRequest(request, { issuer, keys })` — what a service that was told
+  sent to be compiled; undefined for anybody else. `answerBundleRequest` is what
+  it is answered with.
+
+For either:
+
+- `takeDelivery(request, { issuer, audience, typ? }, take)` — a delivery that is not of
+  a bundle, checked the same way.
+- `atMost(sent, bytes)` — a request or a response, to read as it came, that throws
+  `TooLargeError` as soon as it is larger than that.
+- `askingToken({ issuer, key, audience })` and
+  `whoAsks(request, { audience, among })` — a request one service signs for
+  another, and which of those it may be from.
 
 ## Loggers
 
@@ -103,6 +165,10 @@ From `@fairgarden/policy/build`, which needs Node and the opa CLI:
   `first_used_at`.
 - `drizzleRevisions(database, table)` — `record(disclosure)`, for `onRevision`,
   and `find(revision)`.
+
+- `deliveredPolicyTable(name)` — what a service was given, by tenant and by the
+  revision it was deployed with. `drizzleDeliveries(database, table)` is the
+  `store`. One never gives way to an older one.
 
 `drizzle-orm` is an optional peer dependency, only needed for these.
 

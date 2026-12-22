@@ -97,6 +97,22 @@ export const runTool = async (tool: Tool, args: string[], cwd?: string) => {
   if (status !== 0) throw new ToolFailed(tool.name, status)
 }
 
+/** As much of what a tool said as says what went wrong. */
+const SAID = 4_000
+
+/** Run a tool at `command` where nobody is watching, as in a service: what it says when it fails is in the error. */
+export const runQuietly = async (command: string, args: string[], cwd?: string) => {
+  const running = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'], cwd })
+  let said = ''
+  // opa says what is wrong with a policy on one, and what is wrong with how it was run on the other.
+  for (const stream of [running.stdout, running.stderr]) stream.setEncoding('utf8').on('data', (text: string) => (said = (said + text).slice(0, SAID)))
+  const status = await new Promise<number>((resolve, reject) => {
+    running.on('error', reject)
+    running.on('close', (code) => resolve(code ?? 1))
+  })
+  if (status !== 0) throw new Error(said.trim() || `${path.basename(command)} exited with ${status}`)
+}
+
 /** Run a tool and keep what it says, whatever its exit status, for the caller to read. */
 export const askTool = async (tool: Tool, args: string[], cwd?: string) => {
   const result = spawnSync(await findTool(tool), args, { cwd, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })

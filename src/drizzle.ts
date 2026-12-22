@@ -1,5 +1,6 @@
-import { desc, eq } from 'drizzle-orm'
-import { bigint, index, jsonb, pgTable, text, timestamp, type PgDatabase, type PgQueryResultHKT } from 'drizzle-orm/pg-core'
+import { and, desc, eq, lt, lte, ne } from 'drizzle-orm'
+import { bigint, customType, index, integer, jsonb, pgTable, primaryKey, text, timestamp, type PgDatabase, type PgQueryResultHKT } from 'drizzle-orm/pg-core'
+import type { DeliveredPolicy, DeliveryStore } from './delivery.ts'
 import type { Disclosure } from './disclose.ts'
 import type { KeepRevision } from './index.ts'
 import type { DecisionLogEntry, DecisionLogger } from './types.ts'
@@ -139,5 +140,77 @@ export const drizzleRevisions = (database: () => AnyDatabase | Promise<AnyDataba
   async find(revision: string): Promise<(Disclosure & { firstUsedAt: Date }) | undefined> {
     const [row] = await (await database()).select().from(table).where(eq(table.revision, revision))
     return row ? { ...row.disclosure, firstUsedAt: row.firstUsedAt } : undefined
+  },
+})
+
+const bytes = customType<{ data: Uint8Array; driverData: Buffer | string }>({
+  dataType: () => 'bytea',
+  toDriver: (value) => Buffer.from(value.buffer, value.byteOffset, value.byteLength),
+  // Some drivers have it as Postgres writes it.
+  fromDriver: (value) => new Uint8Array(typeof value === 'string' ? Buffer.from(value.replace(/^\\x/, ''), 'hex') : value),
+})
+
+/**
+ * The organization's policy as a service was last given it, for each site and
+ * each deployment it was built for: see `delivery.ts`.
+ *
+ * ```ts
+ * // lib/schema.ts
+ * export const deliveredPolicies = deliveredPolicyTable('id_delivered_policies')
+ * ```
+ */
+export const deliveredPolicyTable = (name: string) =>
+  pgTable(
+    name,
+    {
+      /** The site's hostname. */
+      tenant: text('tenant').notNull(),
+      /** The revision the service was deployed with, that this one was built on. */
+      base: text('base').notNull(),
+      /** The version of the documents it has. */
+      version: integer('version').notNull(),
+      adoptedAt: timestamp('adopted_at', { withTimezone: true }).notNull(),
+      revision: text('revision').notNull(),
+      /** What decides, and the whole of it. Null where that is what the service was deployed with. */
+      minified: bytes('minified'),
+      whole: bytes('whole'),
+      receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
+    },
+    (table) => [primaryKey({ name: `${name}_pk`, columns: [table.tenant, table.base] })]
+  )
+
+export type DeliveredPolicyTable = ReturnType<typeof deliveredPolicyTable>
+
+/** How long what another deployment was given is kept, in case that one is brought back. */
+const KEEP_DAYS = 60
+
+/** Keep deliveries in `table`, for `receivePolicy` and `deliveredPolicies`. */
+export const drizzleDeliveries = (database: () => AnyDatabase | Promise<AnyDatabase>, table: DeliveredPolicyTable): DeliveryStore => ({
+  async find(tenant, base) {
+    const [row] = await (await database())
+      .select()
+      .from(table)
+      .where(and(eq(table.tenant, tenant), eq(table.base, base)))
+    if (!row) return undefined
+    const { receivedAt: _receivedAt, ...delivered } = row
+    return delivered satisfies DeliveredPolicy
+  },
+  async peek(tenant, base) {
+    const [row] = await (await database())
+      .select({ version: table.version, revision: table.revision, adoptedAt: table.adoptedAt })
+      .from(table)
+      .where(and(eq(table.tenant, tenant), eq(table.base, base)))
+    return row
+  },
+  async keep(delivered) {
+    const using = await database()
+    const { tenant: _tenant, base: _base, ...said } = delivered
+    const receivedAt = new Date()
+    await using
+      .insert(table)
+      .values({ ...delivered, receivedAt })
+      // Two can come at once, and not in order: what was adopted last stays.
+      .onConflictDoUpdate({ target: [table.tenant, table.base], set: { ...said, receivedAt }, setWhere: lte(table.adoptedAt, delivered.adoptedAt) })
+    await using.delete(table).where(and(eq(table.tenant, delivered.tenant), ne(table.base, delivered.base), lt(table.receivedAt, new Date(receivedAt.getTime() - KEEP_DAYS * 24 * 60 * 60 * 1000))))
   },
 })

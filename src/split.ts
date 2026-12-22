@@ -60,16 +60,20 @@ export const namespacesIn = (dir: string, files: readonly LaidOut[]): Namespace[
   return namespaces.sort((a, b) => (a.name < b.name ? -1 : 1))
 }
 
+/** Whether any of the Rego laid out in `dir` decides something under these roots. */
+export const decidesUnder = (dir: string, files: readonly LaidOut[], roots: readonly string[]): boolean =>
+  files.some(({ file }) => read(dir, file).annotated.some(({ pkg, annotation }) => annotation.entrypoint === true && roots.some((root) => isUnder(pathOf(pkg), root))))
+
 /** `# entrypoint: true`, in a rule's METADATA: what makes it a decision. */
 const ENTRYPOINT = /^[ \t]*#[ \t]*(["']?)entrypoint\1[ \t]*:[ \t]*true[ \t]*(?:#.*)?\r?\n/gm
 
-/** Lay `from` out again in `into`, with only a namespace's decisions marked as ones to answer. */
-export const layOutOnly = (from: string, files: readonly LaidOut[], { root }: Namespace, into: string) => {
+/** Lay `from` out again in `into`, with only the decisions under these roots marked as ones to answer. */
+export const layOutOnly = (from: string, files: readonly LaidOut[], roots: readonly string[], into: string) => {
   cpSync(from, into, { recursive: true })
   for (const { file } of files) {
     const text = readFileSync(path.join(from, file), 'utf8')
     const { pkg } = annotationsIn(text)
-    if (pkg && isUnder(pathOf(pkg), root)) continue
+    if (pkg && roots.some((root) => isUnder(pathOf(pkg), root))) continue
     const without = text.replace(ENTRYPOINT, '')
     if (without !== text) writeFileSync(path.join(into, file), without)
   }

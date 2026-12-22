@@ -4,11 +4,12 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSy
 import { availableParallelism, tmpdir } from 'node:os'
 import path from 'node:path'
 import type { JWK } from 'jose'
-import { readBundle, regoPath, signFiles, type Bundle } from './bundle.ts'
+import { isSourcePath, readBundle, regoPath, signFiles, type Bundle } from './bundle.ts'
 import { openPolicy } from './engines.ts'
-import { assemble, type Layer } from './layers.ts'
+import { ADOPTED_KEY, assemble, COMMIT_KEY, LAYERS_KEY, type Layer } from './layers.ts'
 import { minify, minifiedIn, isUnder } from './minify.ts'
 import { opa } from './opa.ts'
+import { isPublic } from './public.ts'
 import { layOutOnly, namespacesIn, type LaidOut, type Namespace } from './split.ts'
 import { tenancyIn } from './standards.ts'
 import { tar, tarBrotli, untar } from './tar.ts'
@@ -87,9 +88,10 @@ const commitOf = (dir: string): string | undefined => {
 /**
  * What the policy says, as a digest: every rule and setting by where it is,
  * and what the organization says about it. Not the versions of what it was
- * built from, nor the commit — the same policy is the same revision.
+ * built from, nor the commit, nor who can read it where it is kept: the same
+ * policy is the same revision.
  */
-const digestOf = (assembled: string) => {
+export const digestOf = (assembled: string) => {
   const hash = createHash('sha256')
   const files = readdirSync(assembled, { recursive: true, encoding: 'utf8' })
     .map((file) => file.split(path.sep).join('/'))
@@ -99,7 +101,7 @@ const digestOf = (assembled: string) => {
     const bytes = readFileSync(path.join(assembled, file))
     if (file === '.manifest') {
       const { metadata = {}, ...manifest } = JSON.parse(bytes.toString('utf8')) as { metadata?: Record<string, unknown> }
-      const { layers: _layers, commit: _commit, ...said } = metadata
+      const { [LAYERS_KEY]: _layers, [COMMIT_KEY]: _commit, [ADOPTED_KEY]: _adopted, ...said } = metadata
       hash.update(`${file}\0${JSON.stringify({ ...manifest, metadata: said })}\0`)
     } else {
       hash.update(`${file}\0`).update(bytes).update('\0')
@@ -144,35 +146,67 @@ const eachOf = async <T, R>(items: readonly T[], run: (item: T, index: number) =
   return results
 }
 
+/** Runs opa in a folder: `opa`, saying what it says as it goes, unless a service has its own way. */
+export type RunOpa = (args: string[], cwd: string) => Promise<void>
+
 /** What is laid out in `dir`, compiled: every file of the bundle opa builds. */
-const compile = async (dir: string, to: string, revision: string): Promise<Map<string, Uint8Array>> => {
-  await opa(['build', '--bundle', '-t', 'wasm', '-o', to, '--revision', revision, '.'], dir)
+export const compile = async (dir: string, to: string, revision: string, run: RunOpa = opa): Promise<Map<string, Uint8Array>> => {
+  await run(['build', '--bundle', '-t', 'wasm', '-o', to, '--revision', revision, '.'], dir)
   return new Map(untar(readFileSync(to)))
 }
 
 /**
- * One namespace's decisions, compiled alone. That it has each of them, and
+ * A few packages' decisions, compiled alone: those of a namespace, or all
+ * that one service asks. That it has each of them, and
  * no other, is held to what opa compiled: a decision marked in some way this
  * does not see would otherwise be answered in one bundle and refused in
  * the service that asks it.
  */
-const compilePart = async (assembled: string, laidOut: readonly LaidOut[], namespace: Namespace, scratch: string, revision: string, whole: ReadonlyMap<string, Uint8Array>) => {
+export const compileOnly = async (
+  assembled: string,
+  laidOut: readonly LaidOut[],
+  { name, roots }: { name: string; roots: readonly string[] },
+  scratch: string,
+  revision: string,
+  compiled: ReadonlyMap<string, Uint8Array> | Promise<ReadonlyMap<string, Uint8Array>>,
+  run: RunOpa = opa
+) => {
   const dir = path.join(scratch, 'only')
-  layOutOnly(assembled, laidOut, namespace, dir)
-  const files = await compile(dir, path.join(scratch, 'only.tar.gz'), revision)
+  layOutOnly(assembled, laidOut, roots, dir)
+  const files = await compile(dir, path.join(scratch, 'only.tar.gz'), revision, run)
+  const whole = await compiled
+  const isOurs = (decision: string) => roots.some((root) => isUnder(decision, root))
   const decisions = (from: ReadonlyMap<string, Uint8Array>) =>
     ((JSON.parse(Buffer.from(from.get('.manifest')!).toString('utf8')) as Bundle['manifest']).wasm ?? [])
       .filter(({ annotations }) => annotations?.some((annotation) => annotation.entrypoint === true))
       .map(({ entrypoint }) => entrypoint)
   const has = decisions(files)
-  const elsewhere = has.filter((decision) => !isUnder(decision, namespace.root))
-  const lacks = decisions(whole).filter((decision) => isUnder(decision, namespace.root) && !has.includes(decision))
+  const elsewhere = has.filter((decision) => !isOurs(decision))
+  const lacks = decisions(whole).filter((decision) => isOurs(decision) && !has.includes(decision))
   if (elsewhere.length > 0 || lacks.length > 0) {
     throw new Error(
-      `The policy could not be split: ${namespace.name}'s bundle ${lacks.length > 0 ? `is without ${lacks.join(', ')}` : `has ${elsewhere.join(', ')}`}. Write \`# entrypoint: true\` on a line of its own in each decision's METADATA.`
+      `The policy could not be split: ${name}'s bundle ${lacks.length > 0 ? `is without ${lacks.join(', ')}` : `has ${elsewhere.join(', ')}`}. Write \`# entrypoint: true\` on a line of its own in each decision's METADATA.`
     )
   }
-  return minify(files, [namespace.root])
+  return minify(files, [...roots])
+}
+
+/** Each file of Rego that `assemble` laid out, and whether it is one asked by name whoever's policy it is. */
+export const laidOutIn = (layers: readonly Layer[], assembled: string, { sources, linked }: ReturnType<typeof assemble>): LaidOut[] => {
+  const services = layers.filter((layer) => layer.role === 'base').map((layer) => layer.path)
+  const standards = linked && path.relative(assembled, linked).split(path.sep).join('/')
+  return sources.filter(({ name }) => isSourcePath(name)).map(({ name }) => {
+    const file = regoPath(name)
+    return { file, shared: [...services, ...(standards ? [standards] : [])].some((dir) => isUnder(file, dir)) }
+  })
+}
+
+/** Where a layer says it is kept, in its `.manifest`. */
+const sourceIn = (dir: string): string | undefined => {
+  const file = path.join(dir, '.manifest')
+  if (!existsSync(file)) return undefined
+  const { source } = (JSON.parse(readFileSync(file, 'utf8')) as Bundle['manifest']).metadata ?? {}
+  return typeof source === 'string' ? source : undefined
 }
 
 export const buildBundle = async (options: BuildOptions): Promise<BuiltPolicy> => {
@@ -194,7 +228,8 @@ export const buildBundle = async (options: BuildOptions): Promise<BuiltPolicy> =
   const scratch = mkdtempSync(path.join(tmpdir(), 'fg-policy-'))
   try {
     const assembled = path.join(scratch, 'policies')
-    const { sources, linked } = assemble(options.layers, assembled, { commit: commitOf(organization.dir) })
+    const layers = await Promise.all(options.layers.map(async (layer) => ({ ...layer, ...((await isPublic(layer.dir, sourceIn(layer.dir))) ? { public: true } : {}) })))
+    const { sources, linked } = assemble(layers, assembled, { commit: commitOf(organization.dir) })
     const version = options.version ?? versionNear(organization.dir)
     const revision = options.revision ?? `${version ? `${version}+` : ''}${digestOf(assembled)}`
 
@@ -204,16 +239,11 @@ export const buildBundle = async (options: BuildOptions): Promise<BuiltPolicy> =
     const built: BuiltPolicy = await finish(whole, options.out)
     if (options.minify) built.minified = await finish(minify(compiled), minifiedPath(options.out))
     if (options.split) {
-      const services = options.layers.filter((layer) => layer.role === 'base').map((layer) => layer.path)
-      const standards = linked && path.relative(assembled, linked).split(path.sep).join('/')
-      const laidOut = sources.map(({ name }) => {
-        const file = regoPath(name)
-        return { file, shared: [...services, ...(standards ? [standards] : [])].some((dir) => isUnder(file, dir)) }
-      })
+      const laidOut = laidOutIn(options.layers, assembled, { sources, linked })
       built.parts = await eachOf(namespacesIn(assembled, laidOut), async (namespace, index) => {
         const mine = path.join(scratch, `part-${index}`)
         mkdirSync(mine)
-        const files = await compilePart(assembled, laidOut, namespace, mine, revision, compiled)
+        const files = await compileOnly(assembled, laidOut, { name: namespace.name, roots: [namespace.root] }, mine, revision, compiled)
         return { ...namespace, ...(await finish(files, path.join(splitPath(options.out), `${namespace.name}${MINIFIED_ARCHIVE}`))) }
       })
     }
@@ -307,3 +337,6 @@ export { findLayers, type Layer } from './layers.ts'
 export { findOpa, OPA_VERSION, OpaFailed } from './opa.ts'
 export { answersIn, linkedRego, LinkError, standardPackage, STANDARD_NAME } from './standards.ts'
 export { REGAL_VERSION } from './regal.ts'
+export { isPublic } from './public.ts'
+export { rebuild, type Rebuilt, type RebuildOptions, type Sources } from './rebuild.ts'
+export { sourcesOf } from './sources.ts'

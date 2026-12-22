@@ -70,6 +70,14 @@ export const sourcePath = (rego: string) => `sources/${rego}.txt`
 export const regoPath = (source: string) => source.slice('sources/'.length, -'.txt'.length)
 export const isSourcePath = (name: string) => name.startsWith('sources/') && name.endsWith('.rego.txt')
 
+/** The words a policy is read from, in Markdown, in the folder its Rego is in: see `page.ts`. */
+export const PAGE = 'page.md'
+/** Where a page is kept, beside the Rego as written. */
+export const pagePath = (page: string) => `sources/${page}`
+/** The page kept there: where it was laid out when it was built. */
+export const pageAt = (name: string) => name.slice('sources/'.length)
+export const isPagePath = (name: string) => name.startsWith('sources/') && name.endsWith(`/${PAGE}`)
+
 /**
  * OPA hashes JSON by its value — keys sorted, nothing escaped, and numbers as
  * written, so `1.0` stays `1.0` — and anything else by its bytes.
@@ -211,7 +219,7 @@ const verify = async (files: Map<string, Uint8Array>, publicKey: PublicKeys) => 
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
 /** Every `data.json`, at the path of its directory, as OPA reads a bundle's data. */
-const dataOf = (files: Map<string, Uint8Array>): Record<string, unknown> => {
+export const dataOf = (files: ReadonlyMap<string, Uint8Array>): Record<string, unknown> => {
   const data: Record<string, unknown> = {}
   const merge = (target: Record<string, unknown>, value: unknown) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return
