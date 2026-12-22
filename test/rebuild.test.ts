@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { rebuild, sourcesOf } from '../src/build.ts'
-import { createPolicy, readBundle } from '../src/index.ts'
+import { createPolicy, disclose, readBundle } from '../src/index.ts'
 import { minify } from '../src/minify.ts'
 import { tar, untar } from '../src/tar.ts'
 import { buildBundle, hasOpa } from './helpers/bundles.ts'
@@ -89,6 +89,23 @@ describe.runIf(hasOpa)('building a policy again without its repository', () => {
       again.close()
     }
     expect(scratches()).toBe(before)
+  }, 30_000)
+
+  it('is another revision where only the words a rule is read from are different, and has them', async () => {
+    const page = 'policies/quiet/page.md'
+    const rule = RULE.replace('package', '# METADATA\n# related_resources:\n#   - ref: "file://./page.md"\npackage')
+    const first = await rebuild({ from: whole, change: (sources) => new Map([...sources, ['policies/quiet/quiet.rego', rule], [page, '# Quiet\n\nAfter ten.\n']]) })
+    const from = await first.whole()
+    first.close()
+    const again = await rebuild({ from: await sourcesOf(from), change: (sources) => new Map([...sources, [page, `${sources.get(page)}\nOr eleven, in June.\n`]]) })
+    try {
+      expect(again.revision).not.toBe(again.from)
+      const shown = disclose(await readBundle(await again.whole(), { allowUnsigned: true })).packages.find(({ name }) => name === 'handbook.club.policies.quiet')
+      expect(shown?.page).toEqual({ path: page, text: '# Quiet\n\nAfter ten.\n\nOr eleven, in June.\n' })
+      expect([...untar(await again.minified()).keys()].filter((file) => file.endsWith('.md'))).toEqual([])
+    } finally {
+      again.close()
+    }
   }, 30_000)
 
   it('takes another layer before the organization’s own, and says that it has it', async () => {

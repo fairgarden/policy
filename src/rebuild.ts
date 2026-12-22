@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { compile, compileOnly, digestOf, laidOutIn, type RunOpa } from './build.ts'
-import { isSourcePath, readBundle, regoPath, type Manifest } from './bundle.ts'
+import { isPagePath, isSourcePath, PAGE, pageAt, readBundle, regoPath, type Manifest } from './bundle.ts'
 import { openPolicy } from './engines.ts'
 import { ADOPTED_KEY, assemble, COMMIT_KEY, LAYERS_KEY, type Layer } from './layers.ts'
 import { MINIFIED_KEY, minifiedIn, minify } from './minify.ts'
@@ -17,13 +17,13 @@ import { runQuietly } from './tools.ts'
  * the policy its services run is to have it as if it had been committed.
  *
  * A whole bundle has every file of Rego it was built of, as it was written,
- * and says which layer each is from. So it is laid out again as it was, with
+ * with the pages those are read from, and says which layer each is from. So it is laid out again as it was, with
  * whatever is different now in place; and then linked, compiled and named
  * exactly as a build does it, and what is different is marked as in no
  * repository. Where nothing is different, it says so, and compiles nothing.
  */
 
-/** Every file of Rego a policy is built of, by its layer's path and its own: `policies/bylaws/voting/rules.rego`. */
+/** Every file of Rego a policy is built of, and every `page.md` beside them, by its layer's path and its own: `policies/bylaws/voting/rules.rego`. */
 export type Sources = ReadonlyMap<string, string>
 
 export interface RebuildOptions {
@@ -83,11 +83,11 @@ const read = (archive: Uint8Array) => {
   // The standards are not a layer's: the build writes them, and will again.
   const sources = new Map<string, string>()
   for (const [name, bytes] of files) {
-    if (!isSourcePath(name)) continue
-    const file = regoPath(name)
+    const file = isSourcePath(name) ? regoPath(name) : isPagePath(name) ? pageAt(name) : undefined
+    if (file === undefined) continue
     if (layers.some((layer: Layer) => inFolder(file, layer.path))) sources.set(file, bytes.toString('utf8'))
   }
-  if (sources.size === 0) throw new Error('The policy to build again has none of the Rego it was built of.')
+  if (![...sources.keys()].some((file) => file.endsWith('.rego'))) throw new Error('The policy to build again has none of the Rego it was built of.')
   const data = [...files].filter(([name]) => name === 'data.json' || name.endsWith('/data.json'))
   // What opa, or this, wrote there is not the organization's to say again.
   const { revision, wasm: _wasm, metadata: _metadata, ...said } = manifest
@@ -113,7 +113,7 @@ export const rebuild = async ({ from, change, manifest: revise = (manifest) => m
     for (const [file, text] of sources) {
       // The longest path it is under: one layer can be in another's folder.
       const layer = layers.filter((candidate) => inFolder(file, candidate.path)).sort((a, b) => b.path.length - a.path.length)[0]
-      if (!layer || !file.endsWith('.rego')) throw new Error(`${file} is in none of the policy's layers.`)
+      if (!layer || !(file.endsWith('.rego') || path.posix.basename(file) === PAGE)) throw new Error(`${file} is in none of the policy's layers.`)
       put(layer.dir, file.slice(layer.path.length + 1), text)
     }
     // Every layer's settings, merged when they were built: the first is as good a place as any.

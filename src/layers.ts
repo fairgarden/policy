@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, globSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import type { Manifest } from './bundle.ts'
-import { sourcePath } from './bundle.ts'
+import { PAGE, pagePath, sourcePath } from './bundle.ts'
 import { annotationsIn, linkedRego, LinkError, tenancyIn, type RegoText } from './standards.ts'
 import { MINIFIED_KEY } from './minify.ts'
 import { pathOf, segmentsOf } from './packages.ts'
@@ -34,8 +34,11 @@ export interface Layer {
   /** The package it came with, and at which version. */
   package?: string
   version?: string
-  /** Whether anybody can read it where it is kept, as the build found it: a public repository. Not said is no. */
-  public?: true
+  /**
+   * Whether anybody can read it where it is kept, as the build found it: a
+   * public repository. Not said is no.
+   */
+  public?: boolean
 }
 
 /**
@@ -217,7 +220,8 @@ const checkOwnership = (layers: ReadonlyArray<Layer & { dir: string }>, texts: r
  * those: a question that names no tenant is asked as it.
  *
  * Returns where each layer's Rego is to be kept as written, the standards'
- * packages as the build wrote them among it; and the folder in `into` those
+ * packages as the build wrote them among it, and each page the rules are read
+ * from; and the folder in `into` those
  * are in, if it wrote any.
  */
 export const assemble = (
@@ -256,6 +260,12 @@ export const assemble = (
           sources.push({ name: sourcePath(`${layer.path}/${file}`), from })
           texts.push({ layer: index, role, file: `${layer.path}/${file}`, text: readFileSync(from, 'utf8') })
         }
+      } else if (base === PAGE) {
+        // What the rules are read from: opa makes nothing of it, and people do.
+        const to = path.join(into, layer.path, file)
+        mkdirSync(path.dirname(to), { recursive: true })
+        copyFileSync(from, to)
+        sources.push({ name: pagePath(`${layer.path}/${file}`), from })
       }
     }
   }

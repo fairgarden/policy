@@ -121,38 +121,71 @@ opa eval -b policies.tar.gz -i question.json data.fairgarden.members.admit
 
 #### What is not for everybody
 
-A service shows whoever comes by the rules it decides by, and no others. It gives
-what `disclose()` returns to `forAnyone()`, with the packages its decisions are in,
-and gives the bundle out through `bundleForAnyone()`:
+A service shows whoever comes by the rules it decides by, and the organization's
+policies it is about: how somebody becomes a member, where they do; what is done
+with what is known of them, where they have their account. It gives what
+`disclose()` returns to `forAnyone()`, with the packages its decisions are in and
+the [standards](/overview/layers#standards) it is about, and gives the bundle out through
+`bundleForAnyone()`:
 
 ```ts
-const shown = forAnyone(await policy.disclose(), ['fairgarden/members'])
-const file = bundleForAnyone(await policy.bundle(), ['fairgarden/members'])
+const whom = { standards: ['membership.fairgarden.org/policies/'], tenant: 'club.example' }
+const shown = forAnyone(await policy.disclose(), ['fairgarden/members'], whom)
+const file = bundleForAnyone(await policy.bundle(), ['fairgarden/members'], whom)
 ```
 
-That is those packages, whatever they read, and whatever that reads; the rest of
-the organization's policy is for the service that keeps it to show, to whoever it
-is for. Of those, only what anybody can read where it is kept is shown. A build finds that
-out, by opening the repository each layer is in as somebody who has signed in to
-nothing, and writes it in the bundle:
+One that ends in a slash is every standard there is under it. With a `tenant`, where
+a bundle serves several, the others' documents are none of this. A policy can name the
+service itself, in its metadata, whatever standard it answers. It is then shown there,
+and nowhere else, and a parent's only where it binds those who follow it:
 
-| Kept in | |
-| --- | --- |
-| a public repository | shown |
-| a private repository, or one the build could not open | left out |
-| a database, adopted since the policy was built | left out |
-| a package that says so of itself, wherever it is kept | left out |
+```rego
+# METADATA
+# custom:
+#   shown_by: fairgarden.members
+package handbook.club.policies.visitors
+```
+
+Both are for whoever they are about, so both are shown wherever they are kept, and
+marked `about` where they are the organization's policies. The rest of its policy is
+for the service that keeps it to show, to whoever it is for. What those rules go by
+besides, and whatever that reads, is shown where anybody can read it already. A build
+finds that out, by opening the repository each layer is in as somebody who has signed
+in to nothing, and writes it in the bundle:
+
+| | What the service decides, and is about | What those go by |
+| --- | --- | --- |
+| kept in a public repository | shown | shown |
+| in a private one, or one the build could not open | shown | left out |
+| in a database, adopted since the policy was built | shown | left out |
+| says `withheld` of itself, wherever it is kept | left out | left out |
+
+The words a policy is read from come with it. A folder of policies can have a
+`page.md`, with what was adopted as the members read it, and a policy that links to it
+is read beside it:
+
+```rego
+# METADATA
+# title: Who may join
+# related_resources:
+#   - ref: file://./page.md
+package handbook.club.policies.joining
+```
+
+`pagesIn(shown)` gives each page with the policies read from it, for a service to show
+the words with the Rego folded away under them. A page is shown only where every policy
+on it may be, since its words are of all of them. Without one, there is what the
+metadata says. Every page is in the whole bundle and counts in its revision; a minified
+one has none.
 
 How many files are left out is said, as `withheld`; none of them is any less in
 force, and all of them are in what `disclose()` returns, for an audit. The settings
-in `data.json` are merged from every layer, so they are shown only where every layer
-is public.
+in `data.json` are merged from every layer, so those that are not under the service's
+own packages are shown only where every layer is public.
 
-`FG_POLICY_PUBLIC=true` or `false`, as the policy is built, says it instead of
-asking: for a build that has no network, or for keeping the rules of a public
-repository off the page. A repository made private is taken as that from the next
-build of the policy, which is when anything in it next changes; what was shown
-until then was public.
+A build that has no network takes every repository as private. One that is made
+private is taken as that from the next build of the policy, which is when anything in it
+next changes; what was shown until then was public.
 
 A package says that it is for nobody else to read in its metadata, as one does
 that names whom an organization has agreements with:
@@ -163,6 +196,10 @@ that names whom an organization has agreements with:
 #   withheld: true
 package handbook.club.affiliates.maple
 ```
+
+A policy that says so only later stops being shown at once, where the service has what
+was adopted since it was deployed: give that as `latest`, and neither the page nor the
+file has it as it was.
 
 What is given out is the Rego, which any opa reads and gets the same answers from;
 and it has neither the compiled module, which has every rule in it, nor the
@@ -261,7 +298,6 @@ And as a policy is built:
 
 | Variable | |
 | --- | --- |
-| `FG_POLICY_PUBLIC` | `true` or `false`: whether [anybody can read it](#what-is-not-for-everybody) where it is kept, instead of finding out |
 | `FG_POLICY_SIGNING_KEY` | a private key to sign it with, for a policy that leaves the repository |
 
 With none set, the deployment's own bundle runs, or the built-in rules when

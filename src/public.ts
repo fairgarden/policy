@@ -104,14 +104,8 @@ const isOpen = async (url: string): Promise<boolean> => {
 /**
  * Whether anybody can read what is in `dir` where it is kept. `source` is
  * where the policy there says it is, for where nothing else says.
- * `FG_POLICY_PUBLIC` says it instead, `true` or `false`, of everything built.
  */
 export const isPublic = async (dir: string, source?: string): Promise<boolean> => {
-  const said = process.env.FG_POLICY_PUBLIC?.trim()
-  if (said) {
-    if (said !== 'true' && said !== 'false') throw new Error('FG_POLICY_PUBLIC is true or false.')
-    return said === 'true'
-  }
   const places = keptAt(existsSync(dir) ? realpathSync(dir) : path.resolve(dir), source)
   return places.length > 0 && (await Promise.all(places.map(isOpen))).every(Boolean)
 }

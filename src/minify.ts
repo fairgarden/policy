@@ -1,5 +1,5 @@
 import type { Manifest } from './bundle.ts'
-import { isSourcePath } from './bundle.ts'
+import { isPagePath, isSourcePath } from './bundle.ts'
 
 /**
  * A minified bundle keeps what answers, and nothing written for people to
@@ -64,7 +64,7 @@ export const withoutNames = (wasm: Uint8Array): Uint8Array => {
 export const minify = (files: ReadonlyMap<string, Uint8Array>, only?: string[]): Map<string, Uint8Array> => {
   const kept = new Map<string, Uint8Array>()
   for (const [name, bytes] of files) {
-    if (name.endsWith('.rego') || isSourcePath(name)) continue
+    if (name.endsWith('.rego') || isSourcePath(name) || isPagePath(name)) continue
     if (name === '.manifest') {
       const manifest = JSON.parse(Buffer.from(bytes).toString('utf8')) as Manifest
       const said: Manifest = {

@@ -71,15 +71,26 @@ its `whole`), or undefined for the built-in rules. See
   signed, or signed by someone else, unless told to allow that.
 - `disclose(bundle)` — everything a policy says: revision, commit, signer,
   the organization's `metadata`, layers, and each package's title,
-  description, related resources, decisions and Rego as written. A file that
-  anybody can read where it is kept is marked `public`, and a package that says it
-  is for nobody else, `withheld`.
-- `forAnyone(disclosure, only)` — what a service shows
+  description, related resources, decisions, Rego as written, and the `page.md` it
+  is read from. A file that anybody can read where it is kept is marked `public`,
+  and a package that says it is for nobody else, `withheld`.
+- `forAnyone(disclosure, only, { standards?, tenant?, latest? })` — what a service shows
   [whoever comes by](/overview/deploying#what-is-not-for-everybody): the packages
-  under `only`, as `['fairgarden/members']`, what they go by, and of those what is
-  public. How many files that leaves out is in `withheld`.
-- `bundleForAnyone(archive, only)` — the same as a bundle, to give to whoever asks:
-  its Rego, or the bundle it was given, where that is nothing more.
+  under `only`, as `['fairgarden/members']`; the policies that name the service as
+  `custom.shown_by`, or name none and answer one of `standards`, each marked
+  `about`; and what those go by that is public. How many files that leaves out is in `withheld`.
+  With the policy as it is now as `latest`, what nobody outside is to read any more is
+  not shown as it was built, either.
+- `pagesIn({ packages, layers })` — those packages as pages to read, the organization's
+  own before a parent's, each with its `title`, its `words` in Markdown, and which
+  `packages` are read from it. `readPage(text)` does one `page.md`: its title, and its
+  words without comments or the links under them.
+- `withLatest(disclosure, latest, only, { standards?, tenant? })` — the same, with the
+  policies marked `about` as they are in `latest`: adopted since the service was
+  deployed.
+- `bundleForAnyone(archive, only, { standards?, tenant?, latest? })` — the same as a bundle, to
+  give to whoever asks: its Rego, or the bundle it was given, where that is nothing
+  more.
 - `deploymentBundle()` and `deploymentMinified()` — the bytes of
   `.policy/policies.tar.gz` and `.policy/policies.min.tar.br` in the working
   directory, if there are any.

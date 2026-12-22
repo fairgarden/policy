@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSy
 import { availableParallelism, tmpdir } from 'node:os'
 import path from 'node:path'
 import type { JWK } from 'jose'
-import { readBundle, regoPath, signFiles, type Bundle } from './bundle.ts'
+import { isSourcePath, readBundle, regoPath, signFiles, type Bundle } from './bundle.ts'
 import { openPolicy } from './engines.ts'
 import { ADOPTED_KEY, assemble, COMMIT_KEY, LAYERS_KEY, type Layer } from './layers.ts'
 import { minify, minifiedIn, isUnder } from './minify.ts'
@@ -195,7 +195,7 @@ export const compileOnly = async (
 export const laidOutIn = (layers: readonly Layer[], assembled: string, { sources, linked }: ReturnType<typeof assemble>): LaidOut[] => {
   const services = layers.filter((layer) => layer.role === 'base').map((layer) => layer.path)
   const standards = linked && path.relative(assembled, linked).split(path.sep).join('/')
-  return sources.map(({ name }) => {
+  return sources.filter(({ name }) => isSourcePath(name)).map(({ name }) => {
     const file = regoPath(name)
     return { file, shared: [...services, ...(standards ? [standards] : [])].some((dir) => isUnder(file, dir)) }
   })
@@ -228,7 +228,7 @@ export const buildBundle = async (options: BuildOptions): Promise<BuiltPolicy> =
   const scratch = mkdtempSync(path.join(tmpdir(), 'fg-policy-'))
   try {
     const assembled = path.join(scratch, 'policies')
-    const layers = await Promise.all(options.layers.map(async (layer) => ({ ...layer, ...((await isPublic(layer.dir, sourceIn(layer.dir))) ? { public: true as const } : {}) })))
+    const layers = await Promise.all(options.layers.map(async (layer) => ({ ...layer, ...((await isPublic(layer.dir, sourceIn(layer.dir))) ? { public: true } : {}) })))
     const { sources, linked } = assemble(layers, assembled, { commit: commitOf(organization.dir) })
     const version = options.version ?? versionNear(organization.dir)
     const revision = options.revision ?? `${version ? `${version}+` : ''}${digestOf(assembled)}`

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { buildBundle, findLayers, isPublic, rebuild } from '../src/build.ts'
-import { bundleForAnyone, createPolicy, disclose, forAnyone, readBundle } from '../src/index.ts'
+import { bundleForAnyone, createPolicy, disclose, forAnyone, pagesIn, readBundle, readPage, withLatest } from '../src/index.ts'
 import { untar } from '../src/tar.ts'
 import { hasOpa } from './helpers/bundles.ts'
 
@@ -94,7 +94,6 @@ afterAll(() => {
 /** Built where only these can be opened by somebody who has signed in to nothing. */
 const builtWhere = async (open: readonly string[], files: Record<string, string> = FILES) => {
   const root = written(files)
-  vi.stubEnv('FG_POLICY_PUBLIC', '')
   vi.stubEnv('NODE_ENV', 'development')
   vi.stubGlobal('fetch', async (url: string) => new Response(null, { status: open.some((one) => url === one || url.startsWith(`${one}/`)) ? 200 : 404 }))
   try {
@@ -125,25 +124,23 @@ describe.runIf(hasOpa)('what a service shows of a policy to whoever comes by', (
     expect(namesIn(shown)).toEqual(['example.door', 'handbook.club.policies.quiet'])
     expect(shown).toMatchObject({ revision: 'one', organization: { organization: 'The Club', source: expect.stringContaining('club/files') }, layers: [{ path: 'apps/door/policies' }, { path: 'policies' }] })
     expect(shown.packages[0].decisions.map(({ title }) => title)).toEqual(['Who may come in'])
-    // The other service's is that one's to show, or not.
-    expect(forAnyone(all, ['example/shed'])).toMatchObject({ packages: [], withheld: 1 })
     expect(forAnyone(all, ['nobody'])).toMatchObject({ packages: [], data: {} })
   })
 
   it('leaves out what says it is withheld, wherever that is kept', async () => {
     const shown = forAnyone(await said(open), DOOR)
-    // And the settings, as one of the layers they were put together from is in no public repository.
-    expect(shown.withheld).toBe(2)
+    expect(shown.withheld).toBe(1)
     expect(JSON.stringify(shown)).not.toMatch(/Oak|oak|Lindqvist/)
   })
 
-  it('leaves out what is kept in a private repository, and says how much that is', async () => {
+  it('is what the service decides wherever that is kept, and of what that goes by, only what is public there', async () => {
     const shown = forAnyone(await said(closed), DOOR)
-    // The service's own rule is still there, as the service has it.
-    expect(shown.packages).toMatchObject([{ name: 'example.door', title: 'The door', decisions: [{ name: 'enter', title: 'Who may come in' }], sources: [{ path: 'apps/door/policies/door.rego' }] }])
-    expect(shown).toMatchObject({ organization: { organization: 'The Club' }, layers: [{ path: 'apps/door/policies' }], data: {}, withheld: 4 })
-    expect(JSON.stringify(shown)).not.toMatch(/quiet|club\/private|Oak|bylaws/i)
-    expect(everythingIn(bundleForAnyone(closed, DOOR))).not.toMatch(/quiet|club\/private|Oak|bylaws/i)
+    // The organization's own addition to it as well, and the service's settings.
+    expect(shown.packages).toMatchObject([{ name: 'example.door', title: 'The door', decisions: [{ name: 'enter', title: 'Who may come in' }], sources: [{ path: 'apps/door/policies/door.rego' }, { path: 'policies/door.rego' }] }])
+    expect(shown).toMatchObject({ organization: { organization: 'The Club' }, layers: [{ path: 'apps/door/policies' }, { path: 'policies' }], data: { example: { door: { hours: [9, 17] } } }, withheld: 2 })
+    // Where it is kept is not for whoever comes by, nor what it goes by there.
+    for (const words of [JSON.stringify(shown), everythingIn(bundleForAnyone(closed, DOOR))]) expect(words).not.toMatch(/It is quiet now|Quiet hours|club\/private|Oak|bylaws/)
+    expect(forAnyone(await said(closed), ['example/shed'])).toMatchObject({ packages: [{ name: 'example.shed' }] })
   })
 
   it('leaves out what was adopted since it was built, which is in no repository', async () => {
@@ -165,7 +162,7 @@ describe.runIf(hasOpa)('what a service shows of a policy to whoever comes by', (
 
   it('is a file any opa answers from, with nothing compiled in it', async () => {
     const copy = bundleForAnyone(open, DOOR)
-    expect([...untar(copy).keys()].sort()).toEqual(['.manifest', 'apps/door/policies/door.rego', 'policies/door.rego', 'policies/quiet.rego'])
+    expect([...untar(copy).keys()].sort()).toEqual(['.manifest', 'apps/door/policies/door.rego', 'data.json', 'policies/door.rego', 'policies/quiet.rego'])
     const root = written({ 'input.json': '{"late": true, "quiet": true}' })
     writeFileSync(path.join(root, 'policy.tar.gz'), copy)
     const answer = execFileSync(process.env.OPA ?? 'opa', ['eval', '-b', path.join(root, 'policy.tar.gz'), '-i', path.join(root, 'input.json'), '-f', 'raw', 'data.example.door.enter'], { encoding: 'utf8' })
@@ -179,16 +176,201 @@ describe.runIf(hasOpa)('what a service shows of a policy to whoever comes by', (
       'apps/door/policies/door.rego': door,
       'apps/door/policies/example/door/data.json': data,
       'policies/.manifest': '{"metadata": {"source": "https://github.com/alone/files"}}',
+      'policies/page.md': '# What the club goes by\n',
     })
     expect(bundleForAnyone(alone, DOOR)).toBe(alone)
     expect(forAnyone(await said(alone), DOOR)).toMatchObject({ data: { example: { door: { hours: [9, 17] } } } })
     expect(forAnyone(await said(alone), DOOR).withheld).toBeUndefined()
   })
 
-  it('is nothing of one that does not say where it is kept, as an earlier release built it', async () => {
+  it('is only what it decides, of one that does not say where it is kept, as an earlier release built it', async () => {
     const all = await said(open)
     const before = { ...all, layers: all.layers.map(({ public: _public, ...layer }) => layer), packages: all.packages.map((one) => ({ ...one, sources: one.sources.map(({ public: _public, ...source }) => source) })) }
-    expect(forAnyone(before, DOOR)).toMatchObject({ packages: [], layers: [], data: {} })
+    expect(namesIn(forAnyone(before, DOOR))).toEqual(['example.door'])
+  })
+})
+
+describe.runIf(hasOpa)('the organization’s policies a service is about', () => {
+  const policy = (at: string, custom: string, said: string, reads = '') => `# METADATA
+# title: "${said}"
+# description: "Why there is one."
+# related_resources:
+#   - ref: "file://./page.md"
+#     description: "The words it is read from"
+#   - ref: "https://club.example/${said.toLowerCase()}"
+${custom}package handbook${at}
+
+import rego.v1
+${reads}
+# METADATA
+# title: "${said}"
+# entrypoint: true
+# custom:
+#   kind: permission
+STANDARD
+decision := {"allow": true, "reasons": {}, "missing": []}
+`
+  const PAGE = `# Section 2: Guests
+
+<!-- section: { id: "guests", policy: "guests" } -->
+
+Guests are welcome:
+
+- before nine; and
+- with a member.
+
+---
+
+[Comments on Section 2, which are not binding](./comments.md)
+`
+  const answers = (name: string) => `#   standard: "documents.example.org/policies/${name}"`
+  const files = {
+    ...FILES,
+    'policies/.manifest': JSON.stringify({ metadata: { organization: 'The Club', source: 'https://github.com/club/secret', tenants: { 'handbook/oak.example': ['oak.example'], 'handbook/elm.example': ['elm.example'] } } }),
+    'policies/oak/privacy.rego': policy('["oak.example"].policies["what-we-keep"]', '', 'What we keep', '\nimport data.handbook["oak.example"].policies.accounts\n\nkept := accounts.decision\n').replace('STANDARD', answers('personal-information')),
+    'policies/oak/accounts.rego': policy('["oak.example"].policies.accounts', '', 'Accounts').replace('#   kind: permission\nSTANDARD', '#   kind: permission'),
+    'policies/oak/elsewhere.rego': policy('["oak.example"].policies.elsewhere', '# custom:\n#   shown_by: example.shed\n', 'Elsewhere').replace('STANDARD', answers('elsewhere')),
+    'policies/oak/list.rego': policy('["oak.example"].policies.list', '# custom:\n#   withheld: true\n', 'The list').replace('STANDARD', answers('list')),
+    'policies/oak/page.md': '# Section 1: What we know\n\nThe list has Bea Lindqvist on it.\n',
+    'policies/oak/guests/page.md': PAGE,
+    'policies/oak/guests/guests.rego': policy('["oak.example"].policies.guests', '# custom:\n#   shown_by: example.door\n', 'Guests').replace('#   kind: permission\nSTANDARD', '#   kind: permission'),
+    'policies/elm/privacy.rego': policy('["elm.example"].policies.elms', '', 'Elms').replace('STANDARD', answers('personal-information')),
+  }
+  const ABOUT = { standards: ['documents.example.org/policies/'] }
+  let archive: Uint8Array
+  let all: Awaited<ReturnType<typeof said>>
+  beforeAll(async () => {
+    archive = await builtWhere(['https://github.com/example/door'], files)
+    all = await said(archive)
+  }, 60_000)
+
+  it('are shown beside what it decides, wherever they are kept: those that answer its standards, or name it', () => {
+    const shown = forAnyone(all, DOOR, { ...ABOUT, tenant: 'oak.example' })
+    expect(shown.packages.map(({ name, about }) => [name, about])).toEqual([
+      ['example.door', undefined],
+      ['handbook.oak.example.policies.guests', true],
+      ['handbook.oak.example.policies.what-we-keep', true],
+    ])
+    // Not what says it is withheld, nor what one goes by that is not for everybody; and nobody is sent to a file they cannot open.
+    const kept = shown.packages.at(-1)!
+    expect(kept).toMatchObject({ title: 'What we keep', description: 'Why there is one.', related: [{ ref: 'https://club.example/what we keep' }] })
+    expect(shown.withheld).toBeGreaterThan(0)
+    // Nor what says that it is another service's to show, whatever it answers.
+    expect(namesIn(forAnyone(all, ['example/shed'], { tenant: 'oak.example' }))).toEqual(['example.shed', 'handbook.oak.example.policies.elsewhere'])
+    // One standard alone, and not the rest there.
+    expect(namesIn(forAnyone(all, DOOR, { standards: ['documents.example.org/policies/personal-information'], tenant: 'oak.example' }))).toContain('handbook.oak.example.policies.what-we-keep')
+    expect(namesIn(forAnyone(all, DOOR, { standards: ['documents.example.org/policies/other'], tenant: 'oak.example' }))).toEqual(['example.door', 'handbook.oak.example.policies.guests'])
+  })
+
+  it('are shown with the page they are read from, where nothing on it is only for the organization', () => {
+    const whom = { ...ABOUT, tenant: 'oak.example' }
+    const [, guests, kept] = forAnyone(all, DOOR, whom).packages
+    expect(guests.page).toEqual({ path: 'policies/oak/guests/page.md', text: PAGE })
+    expect(readPage(guests.page!.text)).toEqual({ title: 'Section 2: Guests', words: 'Guests are welcome:\n\n- before nine; and\n- with a member.' })
+    // What is withheld is read from the same page as this one.
+    expect(all.packages.find(({ name }) => name === kept.name)?.page).toMatchObject({ path: 'policies/oak/page.md' })
+    expect(kept.page).toBeUndefined()
+    const copy = untar(bundleForAnyone(archive, DOOR, whom))
+    expect([...copy.keys()].filter((file) => file.endsWith('.md'))).toEqual(['policies/oak/guests/page.md'])
+    expect(everythingIn(bundleForAnyone(archive, DOOR, whom))).not.toMatch(/Lindqvist/)
+  })
+
+  it('are each tenant’s own, and nothing is said there of another’s', () => {
+    const elm = forAnyone(all, DOOR, { ...ABOUT, tenant: 'elm.example' })
+    expect(namesIn(elm)).toEqual(['example.door', 'handbook.elm.example.policies.elms'])
+    expect(JSON.stringify(elm)).not.toMatch(/oak/i)
+    expect(namesIn(forAnyone(all, DOOR, { ...ABOUT, tenant: 'ash.example' }))).toEqual(['example.door'])
+  })
+
+  it('are as they were adopted since, where that has come', () => {
+    const whom = { ...ABOUT, tenant: 'elm.example' }
+    const later = { ...all, packages: all.packages.map((one) => ({ ...one, title: `${one.title}, again` })) }
+    const titles = (latest: typeof all) => withLatest(all, latest, DOOR, whom).packages.map(({ title }) => title)
+    expect(titles(later)).toEqual(['The door', 'Elms, again'])
+    expect(titles({ ...later, packages: [], layers: [] })).toEqual(['The door'])
+  })
+
+  it('are not shown as they were built, either, once they are for nobody outside to read', async () => {
+    const whom = { ...ABOUT, tenant: 'oak.example' }
+    const saying = async (file: string, was: string, now: string) => {
+      const again = await rebuild({ from: archive, change: (sources) => new Map([...sources, [file, sources.get(file)!.replace(was, now)]]) })
+      const latest = await said(await again.whole())
+      again.close()
+      return { ...whom, latest }
+    }
+    const closed = await saying('policies/oak/guests/guests.rego', 'shown_by: example.door', 'withheld: true')
+    for (const words of [JSON.stringify(forAnyone(all, DOOR, closed)), everythingIn(bundleForAnyone(archive, DOOR, closed)), JSON.stringify(withLatest(all, closed.latest, DOOR, whom))]) {
+      expect(words).toMatch(/What we keep/)
+      expect(words).not.toMatch(/Guests/)
+    }
+    // Nor where it is another service's to show from now on.
+    expect(namesIn(forAnyone(all, DOOR, await saying('policies/oak/guests/guests.rego', 'example.door', 'example.shed')))).toEqual(['example.door', 'handbook.oak.example.policies.what-we-keep'])
+    // What was only for them when it was built still is, whatever it says now.
+    expect(namesIn(forAnyone(all, DOOR, await saying('policies/oak/list.rego', 'withheld: true', 'withheld: false')))).toEqual(['example.door', 'handbook.oak.example.policies.guests', 'handbook.oak.example.policies.what-we-keep'])
+  }, 30_000)
+
+  it('are shown with a page that has who holds an office beside it, and not with one that has a procedure', () => {
+    const beside = (path: string, withheld = false) => ({
+      ...all,
+      packages: [...all.packages, { name: 'handbook.oak.example.positions.host', ...(withheld ? { withheld: true as const } : {}), related: [], decisions: [], sources: [{ path, layer: 'policies', text: 'package handbook["oak.example"].positions.host\n' }] }],
+    })
+    const pageOf = (disclosure: typeof all) => forAnyone(disclosure, DOOR, { ...ABOUT, tenant: 'oak.example' }).packages.find(({ title }) => title === 'Guests')!.page
+    expect(pageOf(beside('policies/oak/guests/host.position.rego'))).toBeDefined()
+    expect(pageOf(beside('policies/oak/guests/host.position.rego', true))).toBeUndefined()
+    expect(pageOf(beside('policies/oak/guests/hosting.procedure.rego'))).toBeUndefined()
+  })
+
+  it('are a parent’s only where they bind those who follow it, whoever it says may read them', () => {
+    const from = (more: string) => ({
+      ...all,
+      layers: [{ path: 'parents/trust', role: 'parent' as const }, ...all.layers],
+      packages: [
+        ...all.packages,
+        { name: 'handbook.trust.policies.privacy', title: 'The trust’s', shownBy: ['example.door'], related: [], decisions: [], sources: [{ path: 'parents/trust/privacy.rego', layer: 'parents/trust', text: `package handbook.trust.policies.privacy\n\n# METADATA\n# custom:\n#   kind: statement${more}\nsays := true\n` }] },
+      ],
+    })
+    expect(namesIn(forAnyone(from(''), DOOR))).not.toContain('handbook.trust.policies.privacy')
+    expect(namesIn(forAnyone(from('\n#   binds_followers: true'), DOOR))).toContain('handbook.trust.policies.privacy')
+  })
+})
+
+describe('the words on a page', () => {
+  it('are what is under its heading, and above the line its links are below', () => {
+    expect(readPage('# Policy 2.1: Dues\r\n\r\nEach member pays.\r\n\r\n---\r\n\r\n## Policies\r\n\r\n1. [Dues \\[old\\], which\r\n   wrap](./dues/page.md)\r\n2. [More](https://club.example/a_\\(b\\))\r\n')).toEqual({ title: 'Policy 2.1: Dues', words: 'Each member pays.' })
+    expect(readPage('# Budget\n')).toEqual({ title: 'Budget', words: '' })
+    expect(readPage('No heading.\n')).toEqual({ words: 'No heading.' })
+  })
+
+  it('are all of them, where a line is only between two of their parts', () => {
+    expect(readPage('# Rent\n\nIt is due in May.\n\n---\n\nSee [the lease](./lease/page.md) first.\n').words).toBe('It is due in May.\n\n---\n\nSee [the lease](./lease/page.md) first.')
+    expect(readPage('# Rent\n\nIn May.\n\n---\n\nOr in June.\n\n---\n\n- [Comments](./comments.md)\n').words).toBe('In May.\n\n---\n\nOr in June.')
+  })
+})
+
+describe('the pages of an organization’s documents', () => {
+  const one = (name: string, more: object = {}, layer = 'policies') => ({ name, title: `The ${name}`, about: true as const, related: [], decisions: [], sources: [{ path: `${layer}/${name}.rego`, layer, text: '' }], ...more })
+  const on = (path: string, text: string) => ({ page: { path, text } })
+
+  it('are in the order they are read, each once, with every policy read from it', () => {
+    const layers = [{ path: 'parents/trust', role: 'parent' as const }, { path: 'policies', role: 'organization' as const }]
+    const packages = [
+      one('trust', on('parents/trust/bylaws/a/page.md', '# Section 1.1: The trust\n\nIt is.\n'), 'parents/trust'),
+      one('dues', on('policies/membership/dues/page.md', '# Policy 1.1: Dues\n\nEach pays.\n')),
+      one('tenth', on('policies/bylaws/b/page.md', '# Section 2.10\n\nLast.\n')),
+      one('ninth', on('policies/bylaws/c/page.md', '# Section 2.9\n\nBefore it.\n')),
+      one('also-ninth', on('policies/bylaws/c/page.md', '# Section 2.9\n\nBefore it.\n')),
+      one('empty', on('policies/bylaws/d/page.md', '# Section 3.1: Nothing yet\n')),
+      one('alone'),
+      { ...one('not-its'), about: undefined },
+    ]
+    expect(pagesIn({ packages, layers })).toEqual([
+      { title: 'Section 2.9: The ninth', words: 'Before it.', packages: ['ninth', 'also-ninth'] },
+      { title: 'Section 2.10: The tenth', words: 'Last.', packages: ['tenth'] },
+      { title: 'Section 3.1: Nothing yet', packages: ['empty'] },
+      { title: 'Policy 1.1: Dues', words: 'Each pays.', packages: ['dues'] },
+      { title: 'The alone', packages: ['alone'] },
+      { title: 'Section 1.1: The trust', words: 'It is.', packages: ['trust'] },
+    ])
   })
 })
 
@@ -199,7 +381,7 @@ describe('whether anybody can read a policy where it is kept', () => {
       execFileSync('git', ['init', '-q', root])
       for (const [index, url] of files.remotes.split(' ').entries()) execFileSync('git', ['-C', root, 'remote', 'add', `r${index}`, url])
     }
-    for (const [name, value] of Object.entries({ FG_POLICY_PUBLIC: '', VERCEL_GIT_PROVIDER: '', VERCEL_GIT_REPO_OWNER: '', VERCEL_GIT_REPO_SLUG: '', NODE_ENV: 'development', ...env })) vi.stubEnv(name, value)
+    for (const [name, value] of Object.entries({ VERCEL_GIT_PROVIDER: '', VERCEL_GIT_REPO_OWNER: '', VERCEL_GIT_REPO_SLUG: '', NODE_ENV: 'development', ...env })) vi.stubEnv(name, value)
     const asked: string[] = []
     vi.stubGlobal('fetch', async (url: string) => {
       asked.push(url)
@@ -237,10 +419,7 @@ describe('whether anybody can read a policy where it is kept', () => {
     expect(await asking({ 'node_modules/@x/other/package.json': '{}' }, 'node_modules/@x/other/policies', { env, open })).toEqual({ public: false, asked: [] })
   })
 
-  it('is no where nothing says where it is, and is what FG_POLICY_PUBLIC says where that is set', async () => {
+  it('is no where nothing says where it is', async () => {
     expect(await asking({}, 'policies')).toEqual({ public: false, asked: [] })
-    expect(await asking({}, 'policies', { env: { FG_POLICY_PUBLIC: 'true' } })).toEqual({ public: true, asked: [] })
-    expect(await asking({}, 'policies', { env: { FG_POLICY_PUBLIC: 'false' }, source: 'https://github.com/four/open' })).toEqual({ public: false, asked: [] })
-    await expect(asking({}, 'policies', { env: { FG_POLICY_PUBLIC: 'yes' } })).rejects.toThrow('true or false')
   })
 })
