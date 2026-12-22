@@ -101,7 +101,7 @@ A service has the two of them: the smaller one decides, and the whole one is
 for whoever asks to see the policy.
 
 ```text
-.policy/policies.tar.gz       the whole policy, to show and to share
+.policy/policies.tar.gz       the whole policy, to show and share from
 .policy/policies.min.tar.br   what this service runs
 ```
 
@@ -118,6 +118,56 @@ Anybody given it can check a decision with an opa of their own:
 ```bash
 opa eval -b policies.tar.gz -i question.json data.fairgarden.members.admit
 ```
+
+#### What is not for everybody
+
+A service shows whoever comes by the rules it decides by, and no others. It gives
+what `disclose()` returns to `forAnyone()`, with the packages its decisions are in,
+and gives the bundle out through `bundleForAnyone()`:
+
+```ts
+const shown = forAnyone(await policy.disclose(), ['fairgarden/members'])
+const file = bundleForAnyone(await policy.bundle(), ['fairgarden/members'])
+```
+
+That is those packages, whatever they read, and whatever that reads; the rest of
+the organization's policy is for the service that keeps it to show, to whoever it
+is for. Of those, only what anybody can read where it is kept is shown. A build finds that
+out, by opening the repository each layer is in as somebody who has signed in to
+nothing, and writes it in the bundle:
+
+| Kept in | |
+| --- | --- |
+| a public repository | shown |
+| a private repository, or one the build could not open | left out |
+| a database, adopted since the policy was built | left out |
+| a package that says so of itself, wherever it is kept | left out |
+
+How many files are left out is said, as `withheld`; none of them is any less in
+force, and all of them are in what `disclose()` returns, for an audit. The settings
+in `data.json` are merged from every layer, so they are shown only where every layer
+is public.
+
+`FG_POLICY_PUBLIC=true` or `false`, as the policy is built, says it instead of
+asking: for a build that has no network, or for keeping the rules of a public
+repository off the page. A repository made private is taken as that from the next
+build of the policy, which is when anything in it next changes; what was shown
+until then was public.
+
+A package says that it is for nobody else to read in its metadata, as one does
+that names whom an organization has agreements with:
+
+```rego
+# METADATA
+# custom:
+#   withheld: true
+package handbook.club.affiliates.maple
+```
+
+What is given out is the Rego, which any opa reads and gets the same answers from;
+and it has neither the compiled module, which has every rule in it, nor the
+signature, which was on the whole. A decision that reads something that is left out
+answers there as if there were none.
 
 A bundle for one namespace refuses the rest. Asked for a decision it does not
 hold, the service throws `PolicyUnavailableError`, which is to be taken as no.
@@ -145,6 +195,58 @@ yearly contains policy if {
 }
 ```
 
+## What is adopted since
+
+Documents change between deployments: a group adopts a rule on its dashboard,
+and every service should go by it then. The service that keeps the documents,
+procedure, is the *keeper*. It tells the others, and each keeps the policy in a
+database of its own, so nothing is asked of the keeper to decide.
+
+1. Something is adopted. The keeper posts a `PolicyDelivery` to each service,
+   at `/api/v1alpha1/policydeliveries`, saying which version is in force.
+2. The service sends back the Rego it was deployed with. The keeper puts the
+   documents in force into it, compiles that, and answers with the service's own
+   smaller bundle and the whole one. So a service always runs the rules of its
+   own release, whichever of the two was deployed last.
+3. The service opens the bundle, keeps it, and only then says it has it.
+
+Until a service says so, the keeper tries again. A service asks as well, once in
+a while and after it is deployed, in case a delivery never came. What it is
+given is for the one deployment: the next starts from its own bundle, and is
+told again.
+
+Each side knows the other by its address. A delivery has a token signed with
+the key the keeper signs in to the id service with, for that one service, and
+the service checks it by the keys the keeper publishes at `/auth/jwks`. The
+service shows the same token to fetch the bundle. So there is no other key to
+keep, and one that is replaced is replaced here too. A request from anybody
+else is a 401, and nothing in it is read. What is sent is given up on once it is
+larger than it can be.
+
+An organization that this one is a parent of is told too, and is given the documents
+rather than the policy, as they concern it. Its token is of another kind,
+`DOCUMENTS_TOKEN_TYPE`, which fetches no bundle: that has everybody's terms in it.
+
+```ts
+import { deliveredPolicies, receivePolicy } from '@fairgarden/policy/delivery'
+import { deliveredPolicyTable, drizzleDeliveries } from '@fairgarden/policy/drizzle'
+
+export const deliveredPoliciesTable = deliveredPolicyTable('events_delivered_policies')
+const store = drizzleDeliveries(db, deliveredPoliciesTable)
+const from = { tenant: 'example.org', audience: 'https://example.org/events', issuer: 'https://example.org/procedure' }
+
+// app/api/v1alpha1/policydeliveries/route.ts
+export const POST = (request: Request) => receivePolicy(request, { ...from, only: ['fairgarden/events'], store })
+
+// What to decide by, and, after a request, whether there is anything newer.
+const policies = deliveredPolicies({ store })
+const source = await policies.sourceFor(from)
+after(() => policies.look(from))
+```
+
+A service that runs a policy from elsewhere, by `FG_POLICY_BUNDLE` or
+`FG_POLICY_OPA_URL`, takes no deliveries: it was told what to run.
+
 ## Settings
 
 | Variable | |
@@ -154,6 +256,13 @@ yearly contains policy if {
 | `FG_POLICY_PUBLIC_KEY` | the organization's public key: PEM, a JWK, or a JWK Set; text or base64 |
 | `FG_POLICY_ALLOW_UNSIGNED` | `true` to run an unsigned `FG_POLICY_BUNDLE`, for trying policy locally |
 | `FG_POLICY_OPA_URL` | an OPA server to ask instead |
+
+And as a policy is built:
+
+| Variable | |
+| --- | --- |
+| `FG_POLICY_PUBLIC` | `true` or `false`: whether [anybody can read it](#what-is-not-for-everybody) where it is kept, instead of finding out |
+| `FG_POLICY_SIGNING_KEY` | a private key to sign it with, for a policy that leaves the repository |
 
 With none set, the deployment's own bundle runs, or the built-in rules when
 there is none.

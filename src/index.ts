@@ -7,7 +7,7 @@ import type { DecisionLogEntry, DecisionLogger, Decisions, EngineName, PolicySou
 export type { DecisionLogEntry, DecisionLogger, Decisions, EngineName, PolicySource, PublicKeys } from './types.ts'
 export { erase, jsonLinesLogger } from './log.ts'
 export { BundleRejectedError, readBundle, type Bundle, type BundleTrust, type Manifest } from './bundle.ts'
-export { disclose, type DisclosedPackage, type Disclosure, type RelatedResource } from './disclose.ts'
+export { bundleForAnyone, disclose, forAnyone, type DisclosedPackage, type Disclosure, type RelatedResource } from './disclose.ts'
 export type { Layer } from './layers.ts'
 export type { Minified } from './minify.ts'
 export { policySourceFromEnv } from './env.ts'

@@ -211,7 +211,7 @@ const verify = async (files: Map<string, Uint8Array>, publicKey: PublicKeys) => 
 const UNSAFE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
 /** Every `data.json`, at the path of its directory, as OPA reads a bundle's data. */
-const dataOf = (files: Map<string, Uint8Array>): Record<string, unknown> => {
+export const dataOf = (files: ReadonlyMap<string, Uint8Array>): Record<string, unknown> => {
   const data: Record<string, unknown> = {}
   const merge = (target: Record<string, unknown>, value: unknown) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return
