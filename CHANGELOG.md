@@ -1,5 +1,7 @@
 # Changelog
 
+## 0.1.0-alpha.6
+
 ## 0.1.0-alpha.5
 
 - A bundle of any size loads. Before, one whose rules had more than about 260 KB to say could not be loaded by a service, as an organization's with a parent's beneath it has. `fg-policy build` now opens what it built, and fails where no service could ([#17](https://github.com/fairgarden/policy/pull/17))
