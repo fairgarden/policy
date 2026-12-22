@@ -18,6 +18,7 @@ else fetch a pinned release of it, checked against its known SHA-256, into
 ```bash
 fg-policy build [--dir DIR] [--base DIR…] [--parent DIR…] [--out FILE]
                 [--release VERSION | --revision REV] [--signing-key FILE] [--key-id ID]
+                [--minify] [--split]
 ```
 
 Builds `DIR` (default `policies/`) on top of each `--parent` and each `--base`
@@ -34,6 +35,13 @@ and a digest of the rules and settings; or `REV`, whole. The commit comes from
 Signed with `--signing-key`, or the PEM (or base64 PEM) in
 `FG_POLICY_SIGNING_KEY`, only for a bundle that leaves the repository. The key
 id defaults to the key's RFC 7638 thumbprint.
+
+`--minify` writes the policy again for a service to run, without what is only
+for people to read and compressed with Brotli, as `policies.min.tar.br` beside
+`policies.tar.gz`. `--split` writes each namespace's decisions as a minified
+bundle of their own, in `policies.split/`, and takes away those of namespaces
+the policy has no more. Both give the same answers under the same revision: see
+[Smaller bundles](/overview/deploying#smaller-bundles).
 
 ## `test`
 

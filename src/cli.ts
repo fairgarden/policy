@@ -19,6 +19,7 @@ import { ToolFailed } from './tools.ts'
 const USAGE = `Usage:
   fg-policy build [--dir DIR] [--base DIR...] [--parent DIR...] [--out FILE]
                   [--release VERSION | --revision REV] [--signing-key FILE] [--key-id ID]
+                  [--minify] [--split]
       Build the organization's policy into a bundle: DIR (default policies/),
       on top of each --parent (the policy of an organization this follows,
       the furthest first), on top of each --base (a service's policies/, or a
@@ -33,6 +34,13 @@ const USAGE = `Usage:
       version in the nearest package.json) and a digest of the rules and
       settings, so every change is a revision of its own; or REV, whole. Signed with --signing-key, or the PEM in
       FG_POLICY_SIGNING_KEY; the key id defaults to the key's thumbprint.
+
+      --minify writes it again, as policies.min.tar.br beside policies.tar.gz,
+      without what is only for people to read, and in Brotli: the same answers
+      in a smaller download, for a service to run. --split writes the
+      decisions of each namespace, a standard's domain or a service's package,
+      as a minified bundle of their own, in policies.split/: for a service that
+      asks no others. FILE stays whole, for any opa to read.
 
   fg-policy test [--dir DIR] [--base DIR...] [--parent DIR...]
       Run each base's tests on its own rules, each parent's on the layers
@@ -77,6 +85,7 @@ const describe = (disclosure: ReturnType<typeof disclose>) => {
       : 'Signed        no'
   )
   if (disclosure.commit) lines.push(`Commit        ${disclosure.commit}`)
+  if (disclosure.minified) lines.push(`Minified      ${disclosure.minified.only ? `only ${disclosure.minified.only.join(', ')}` : 'yes'}`)
   for (const [key, value] of Object.entries(disclosure.organization)) {
     lines.push(`${key.padEnd(14)}${typeof value === 'string' ? value : JSON.stringify(value)}`)
   }
@@ -111,20 +120,28 @@ const build = async (args: string[]) => {
       revision: { type: 'string' },
       'signing-key': { type: 'string' },
       'key-id': { type: 'string' },
+      minify: { type: 'boolean', default: false },
+      split: { type: 'boolean', default: false },
     },
   })
   const layers = findLayers(values.dir, values.base, process.cwd(), values.parent)
   const out = path.resolve(values.out ?? `${layers.at(-1)!.dir}.tar.gz`)
   const signingKey = values['signing-key'] ? readFileSync(values['signing-key'], 'utf8') : process.env.FG_POLICY_SIGNING_KEY
-  const { bundle } = await buildBundle({
+  const { bundle, archive, minified, parts } = await buildBundle({
     layers,
     out,
     version: values.release,
     revision: values.revision,
     signingKey,
     keyId: values['key-id'],
+    minify: values.minify,
+    split: values.split,
   })
   console.log(`Wrote ${shown(out)}\n\n${describe(disclose(bundle))}`)
+  if (!minified && !parts) return
+  const written = [{ out, archive }, ...(minified ? [minified] : []), ...(parts ?? [])].map((one) => ({ file: shown(one.out), size: `${Math.ceil(one.archive.byteLength / 1024)} KB` }))
+  const width = Math.max(...written.map(({ size }) => size.length))
+  console.log(`\nTo download:\n${written.map(({ file, size }) => `  ${size.padStart(width)}  ${file}`).join('\n')}`)
 }
 
 const keygen = async (args: string[]) => {

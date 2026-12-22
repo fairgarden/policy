@@ -1,6 +1,6 @@
 import { getTableConfig } from 'drizzle-orm/pg-core'
-import { describe, expect, it } from 'vitest'
-import { decisionLogTable, toEntry, toRow, type DecisionLogRow } from '../src/drizzle.ts'
+import { describe, expect, it, vi } from 'vitest'
+import { decisionLogTable, drizzleRevisions, revisionTable, toEntry, toRow, type DecisionLogRow } from '../src/drizzle.ts'
 import type { DecisionLogEntry } from '../src/index.ts'
 
 const entry: DecisionLogEntry = {
@@ -39,5 +39,16 @@ describe('a decision log in Postgres', () => {
     const back = toEntry(toRow({ ...failed, error: 'OPA answered 500' }) as DecisionLogRow)
     expect(back).toMatchObject({ error: 'OPA answered 500' })
     expect(back).not.toHaveProperty('result')
+  })
+})
+
+describe('the revisions a service has run, in Postgres', () => {
+  it('are asked for by name alone, before what one says is read to keep it', async () => {
+    const found: Array<Array<{ revision: string }>> = [[], [{ revision: 'r1' }]]
+    const select = vi.fn((_columns: Record<string, unknown>) => ({ from: () => ({ where: () => ({ limit: async () => found.shift()! }) }) }))
+    const { record } = drizzleRevisions(() => ({ select }) as never, revisionTable('acme_policy_revisions'))
+    expect(await record.has('r1')).toBe(false)
+    expect(await record.has('r1')).toBe(true)
+    expect(Object.keys(select.mock.calls[0][0])).toEqual(['revision'])
   })
 })

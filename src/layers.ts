@@ -3,6 +3,7 @@ import path from 'node:path'
 import type { Manifest } from './bundle.ts'
 import { sourcePath } from './bundle.ts'
 import { annotationsIn, linkedRego, LinkError, tenancyIn, type RegoText } from './standards.ts'
+import { MINIFIED_KEY } from './minify.ts'
 import { pathOf, segmentsOf } from './packages.ts'
 
 /**
@@ -36,8 +37,9 @@ export interface Layer {
 }
 
 /**
- * The manifest's `metadata` keys a build writes: the layers, and the commit
- * built. The rest of `metadata` is the organization's.
+ * The manifest's `metadata` keys a build writes: the layers, the commit
+ * built, and how it is minified (`MINIFIED_KEY`). The rest of `metadata` is
+ * the organization's.
  */
 export const LAYERS_KEY = 'layers'
 export const COMMIT_KEY = 'commit'
@@ -286,12 +288,14 @@ export const assemble = (
     mkdirSync(path.dirname(to), { recursive: true })
     writeFileSync(to, JSON.stringify(value))
   }
+  // Only the build says a bundle is minified: said of a whole one, it would be asked for less than it has.
+  const { [MINIFIED_KEY]: _minified, ...said } = manifest.metadata ?? {}
   writeFileSync(
     path.join(into, '.manifest'),
     JSON.stringify({
       ...manifest,
       metadata: {
-        ...manifest.metadata,
+        ...said,
         [LAYERS_KEY]: layers.map(({ dir: _dir, ...layer }) => layer),
         ...(commit ? { [COMMIT_KEY]: commit } : {}),
       },

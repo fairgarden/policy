@@ -37,18 +37,29 @@ Returns:
 - `decide(decision, input)` — the result, or throws `PolicyUnavailableError`
   (with `path`, and the reason as `cause`), which is to be taken as no.
 - `disclose()` — the policy in force, for the people it governs; undefined for
-  the built-in rules or an OPA server; throws `BundleRejectedError` when the
-  bundle was refused, saying why.
+  the built-in rules, an OPA server, or a minified bundle nobody said where the
+  whole of is; throws `BundleRejectedError` when the bundle was refused, saying
+  why.
+- `bundle()` — the whole bundle's bytes, to give to whoever asks: any opa reads
+  it. Undefined, and throws, as `disclose` does.
 - `engine` — `builtin`, `bundle` or `server`.
 
-`source` is `{ engine: 'bundle', source, publicKey?, allowUnsigned? }` —
-`source` a path, an https URL or the bytes — or `{ engine: 'server', url }`.
+`source` is `{ engine: 'bundle', source, whole?, publicKey?, allowUnsigned? }`
+— `source` a path, an https URL or the bytes — or `{ engine: 'server', url }`.
+Where `source` is minified, `whole` is where the whole bundle is: a path, an
+https URL, or a function that reads it. It is read only to show the policy or
+to keep it, once, and is refused unless it is signed by the same key and is the
+same revision.
+
+`onRevision` may have a `has(revision)` of its own, as `drizzleRevisions`'s
+does: asked first, so that a revision kept already is not read again.
 
 ## `policySourceFromEnv(env?)`
 
 The source every service in a deployment shares: `FG_POLICY_OPA_URL`, or
 `FG_POLICY_BUNDLE` (with `FG_POLICY_PUBLIC_KEY`), or the deployment's own
-bundle (`deploymentBundle()`), or undefined for the built-in rules. See
+bundle (`deploymentMinified()` where there is one, with `deploymentBundle()` as
+its `whole`), or undefined for the built-in rules. See
 [Deploying](/overview/deploying#settings).
 
 ## Bundles
@@ -60,7 +71,8 @@ bundle (`deploymentBundle()`), or undefined for the built-in rules. See
 - `disclose(bundle)` — what the policy page shows: revision, commit, signer,
   the organization's `metadata`, layers, and each package's title,
   description, related resources, decisions and Rego as written.
-- `deploymentBundle()` — the bytes of `.policy/policies.tar.gz` in the working
+- `deploymentBundle()` and `deploymentMinified()` — the bytes of
+  `.policy/policies.tar.gz` and `.policy/policies.min.tar.br` in the working
   directory, if there are any.
 
 ## Building
@@ -68,8 +80,9 @@ bundle (`deploymentBundle()`), or undefined for the built-in rules. See
 From `@fairgarden/policy/build`, which needs Node and the opa CLI:
 
 - `findLayers(dir, bases, cwd?, parents?)` — the layers, bases first.
-- `buildBundle({ layers, out, version?, revision?, signingKey?, keyId? })` —
-  builds and writes the bundle, and returns it read back.
+- `buildBundle({ layers, out, version?, revision?, signingKey?, keyId?, minify?, split? })` —
+  builds and writes the bundle, and returns it read back; with `minified`, and
+  each namespace's in `parts`, where those were asked for.
 - `testLayers(layers)` — each base's tests, then the organization's on all.
 - `findOpa()` — the opa CLI, fetched when there is none.
 

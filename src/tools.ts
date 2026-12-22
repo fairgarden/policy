@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -89,9 +89,12 @@ export class ToolFailed extends Error {
 
 /** Run a tool, its output going to this process's. */
 export const runTool = async (tool: Tool, args: string[], cwd?: string) => {
-  const result = spawnSync(await findTool(tool), args, { stdio: 'inherit', cwd })
-  if (result.error) throw result.error
-  if (result.status !== 0) throw new ToolFailed(tool.name, result.status ?? 1)
+  const running = spawn(await findTool(tool), args, { stdio: 'inherit', cwd })
+  const status = await new Promise<number>((resolve, reject) => {
+    running.on('error', reject)
+    running.on('close', (code) => resolve(code ?? 1))
+  })
+  if (status !== 0) throw new ToolFailed(tool.name, status)
 }
 
 /** Run a tool and keep what it says, whatever its exit status, for the caller to read. */

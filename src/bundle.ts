@@ -66,6 +66,8 @@ const SIGNATURES = '.signatures.json'
  * compiled rules out of a bundle's `.rego` files; OPA ignores these.
  */
 export const sourcePath = (rego: string) => `sources/${rego}.txt`
+/** The Rego kept at a source path: where it was laid out when it was built. */
+export const regoPath = (source: string) => source.slice('sources/'.length, -'.txt'.length)
 export const isSourcePath = (name: string) => name.startsWith('sources/') && name.endsWith('.rego.txt')
 
 /**

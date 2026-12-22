@@ -26,6 +26,12 @@ export type PolicySource =
       /** The bundle: a path, an https URL, or the bytes. */
       source: string | Uint8Array
       /**
+       * The whole bundle, where `source` is minified: what the policy says,
+       * for whoever asks to see it. Read only then, or to keep a revision not
+       * kept yet, and held to the same key and the same revision.
+       */
+      whole?: string | (() => Uint8Array | Promise<Uint8Array>)
+      /**
        * The organization's public key: PEM, a JWK, or a JWK Set while a key
        * is being replaced — as text, base64, or parsed.
        */
