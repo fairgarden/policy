@@ -3,6 +3,8 @@
 ## 0.1.0-alpha.5
 
 - A bundle of any size loads. Before, one whose rules had more than about 260 KB to say could not be loaded by a service, as an organization's with a parent's beneath it has. `fg-policy build` now opens what it built, and fails where no service could ([#17](https://github.com/fairgarden/policy/pull/17))
+- Smaller bundles for a service to run: `fg-policy build --minify` writes one without what is only for people to read, and `--split` one for each namespace's decisions, as `membership.fairgarden.org`, both in Brotli. A service given one namespace's is refused any other decision, rather than answered by its built-in rule. The whole bundle stays beside it, for any opa to read ([#18](https://github.com/fairgarden/policy/pull/18))
+- What a policy says is read only when somebody asks to see it, or to keep a revision not kept yet, so a service's first decision no longer waits for it. `bundle()` gives the whole bundle, to share ([#18](https://github.com/fairgarden/policy/pull/18))
 
 ## 0.1.0-alpha.4
 

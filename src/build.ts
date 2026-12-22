@@ -1,15 +1,17 @@
 import { spawnSync } from 'node:child_process'
 import { createHash, createPrivateKey, createPublicKey } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { availableParallelism, tmpdir } from 'node:os'
 import path from 'node:path'
 import type { JWK } from 'jose'
-import { readBundle, signFiles, type Bundle } from './bundle.ts'
+import { readBundle, regoPath, signFiles, type Bundle } from './bundle.ts'
 import { openPolicy } from './engines.ts'
 import { assemble, type Layer } from './layers.ts'
+import { minify, minifiedIn, isUnder } from './minify.ts'
 import { opa } from './opa.ts'
+import { layOutOnly, namespacesIn, type LaidOut, type Namespace } from './split.ts'
 import { tenancyIn } from './standards.ts'
-import { tar, untar } from './tar.ts'
+import { tar, tarBrotli, untar } from './tar.ts'
 
 /**
  * Building an organization's policy: its layers compiled into one bundle,
@@ -34,6 +36,32 @@ export interface BuildOptions {
   /** A PEM private key (or PEM in base64): sign it, so it can be checked wherever it goes. */
   signingKey?: string
   keyId?: string
+  /**
+   * Write it minified too, beside the whole one: the same answers, without
+   * what is only for people to read, and in Brotli, for the services here to
+   * run. `policies.tar.gz` is then beside `policies.min.tar.br`, and is still
+   * what anybody else reads, with an opa of their own.
+   */
+  minify?: boolean
+  /**
+   * Write each namespace's decisions as a minified bundle of their own too,
+   * in a folder beside the whole one: `policies.split/membership.fairgarden.org.tar.br`.
+   */
+  split?: boolean
+}
+
+/** A bundle written: where, and what is in it. */
+export interface Built {
+  out: string
+  bundle: Bundle
+  archive: Uint8Array
+}
+
+export interface BuiltPolicy extends Built {
+  /** The whole policy, minified, where that was asked for. */
+  minified?: Built
+  /** Each namespace's bundle, by its name, where the policy was split. */
+  parts?: Array<Built & Namespace>
 }
 
 /** The version in the nearest package.json: a distribution's is its date. */
@@ -83,39 +111,148 @@ const digestOf = (assembled: string) => {
 /** PEM, or PEM in base64 — what fits in a secret. */
 const pem = (text: string) => (text.trim().startsWith('-----BEGIN') ? text : Buffer.from(text, 'base64').toString('utf8'))
 
-export const buildBundle = async (options: BuildOptions): Promise<{ bundle: Bundle; archive: Uint8Array }> => {
+const ARCHIVE = '.tar.gz'
+/** A minified bundle's, which opa does not read. */
+const MINIFIED_ARCHIVE = '.tar.br'
+const besides = (out: string) => (out.endsWith(ARCHIVE) ? out.slice(0, -ARCHIVE.length) : out)
+
+/** Where a policy's minified bundle is written, and the folder its namespaces' are: beside the whole one, at `out`. */
+export const minifiedPath = (out: string) => `${besides(out)}.min${MINIFIED_ARCHIVE}`
+export const splitPath = (out: string) => `${besides(out)}.split`
+
+/** As many of opa's compiles at once as leave room: each uses more than one core by itself. */
+const COMPILES = Math.max(1, Math.min(4, Math.floor(availableParallelism() / 2)))
+
+/** `run` for each item, a few at a time, in their order. Where one fails, no more are started, and those running end first: they are still using their files. */
+const eachOf = async <T, R>(items: readonly T[], run: (item: T, index: number) => Promise<R>): Promise<R[]> => {
+  const results: R[] = []
+  let next = 0
+  const worker = async () => {
+    while (next < items.length) {
+      const at = next++
+      try {
+        results[at] = await run(items[at], at)
+      } catch (error) {
+        next = items.length
+        throw error
+      }
+    }
+  }
+  const ended = await Promise.allSettled(Array.from({ length: COMPILES }, worker))
+  const failed = ended.find((one) => one.status === 'rejected')
+  if (failed) throw failed.reason
+  return results
+}
+
+/** What is laid out in `dir`, compiled: every file of the bundle opa builds. */
+const compile = async (dir: string, to: string, revision: string): Promise<Map<string, Uint8Array>> => {
+  await opa(['build', '--bundle', '-t', 'wasm', '-o', to, '--revision', revision, '.'], dir)
+  return new Map(untar(readFileSync(to)))
+}
+
+/**
+ * One namespace's decisions, compiled alone. That it has each of them, and
+ * no other, is held to what opa compiled: a decision marked in some way this
+ * does not see would otherwise be answered in one bundle and refused in
+ * the service that asks it.
+ */
+const compilePart = async (assembled: string, laidOut: readonly LaidOut[], namespace: Namespace, scratch: string, revision: string, whole: ReadonlyMap<string, Uint8Array>) => {
+  const dir = path.join(scratch, 'only')
+  layOutOnly(assembled, laidOut, namespace, dir)
+  const files = await compile(dir, path.join(scratch, 'only.tar.gz'), revision)
+  const decisions = (from: ReadonlyMap<string, Uint8Array>) =>
+    ((JSON.parse(Buffer.from(from.get('.manifest')!).toString('utf8')) as Bundle['manifest']).wasm ?? [])
+      .filter(({ annotations }) => annotations?.some((annotation) => annotation.entrypoint === true))
+      .map(({ entrypoint }) => entrypoint)
+  const has = decisions(files)
+  const elsewhere = has.filter((decision) => !isUnder(decision, namespace.root))
+  const lacks = decisions(whole).filter((decision) => isUnder(decision, namespace.root) && !has.includes(decision))
+  if (elsewhere.length > 0 || lacks.length > 0) {
+    throw new Error(
+      `The policy could not be split: ${namespace.name}'s bundle ${lacks.length > 0 ? `is without ${lacks.join(', ')}` : `has ${elsewhere.join(', ')}`}. Write \`# entrypoint: true\` on a line of its own in each decision's METADATA.`
+    )
+  }
+  return minify(files, [namespace.root])
+}
+
+export const buildBundle = async (options: BuildOptions): Promise<BuiltPolicy> => {
   const organization = options.layers.at(-1)!
+  const privateKey = options.signingKey ? createPrivateKey(pem(options.signingKey)) : undefined
+  const publicKey = privateKey && (createPublicKey(privateKey).export({ format: 'jwk' }) as JWK)
+
+  const finish = async (compiled: Map<string, Uint8Array>, out: string): Promise<Built> => {
+    const files = privateKey ? await signFiles(compiled, privateKey, options.keyId) : compiled
+    const archive = out.endsWith(MINIFIED_ARCHIVE) ? await tarBrotli(files) : tar(files)
+    const bundle = await readBundle(archive, publicKey ? { publicKey } : { allowUnsigned: true })
+    // Opened as a service will: one it could not run fails here, and is never written.
+    await openPolicy(bundle).catch((cause: unknown) => {
+      throw new Error(`The bundle was built, and no service could load it: ${cause instanceof Error ? cause.message : String(cause)}`, { cause })
+    })
+    return { out, bundle, archive }
+  }
+
   const scratch = mkdtempSync(path.join(tmpdir(), 'fg-policy-'))
-  let files: Map<string, Uint8Array>
   try {
     const assembled = path.join(scratch, 'policies')
-    const { sources } = assemble(options.layers, assembled, { commit: commitOf(organization.dir) })
+    const { sources, linked } = assemble(options.layers, assembled, { commit: commitOf(organization.dir) })
     const version = options.version ?? versionNear(organization.dir)
     const revision = options.revision ?? `${version ? `${version}+` : ''}${digestOf(assembled)}`
 
-    const compiled = path.join(scratch, 'bundle.tar.gz')
-    await opa(['build', '--bundle', '-t', 'wasm', '-o', compiled, '--revision', revision, '.'], assembled)
-    files = new Map(untar(readFileSync(compiled)))
-    for (const { name, from } of sources) files.set(name, readFileSync(from))
+    const compiled = await compile(assembled, path.join(scratch, 'bundle.tar.gz'), revision)
+    const whole = new Map(compiled)
+    for (const { name, from } of sources) whole.set(name, readFileSync(from))
+    const built: BuiltPolicy = await finish(whole, options.out)
+    if (options.minify) built.minified = await finish(minify(compiled), minifiedPath(options.out))
+    if (options.split) {
+      const services = options.layers.filter((layer) => layer.role === 'base').map((layer) => layer.path)
+      const standards = linked && path.relative(assembled, linked).split(path.sep).join('/')
+      const laidOut = sources.map(({ name }) => {
+        const file = regoPath(name)
+        return { file, shared: [...services, ...(standards ? [standards] : [])].some((dir) => isUnder(file, dir)) }
+      })
+      built.parts = await eachOf(namespacesIn(assembled, laidOut), async (namespace, index) => {
+        const mine = path.join(scratch, `part-${index}`)
+        mkdirSync(mine)
+        const files = await compilePart(assembled, laidOut, namespace, mine, revision, compiled)
+        return { ...namespace, ...(await finish(files, path.join(splitPath(options.out), `${namespace.name}${MINIFIED_ARCHIVE}`))) }
+      })
+    }
+
+    // Written once every one of them is made, so that what is beside each other is one policy's.
+    if (built.parts) clearParts(splitPath(options.out), built.parts)
+    for (const { out, archive } of [built, ...(built.minified ? [built.minified] : []), ...(built.parts ?? [])]) write(out, archive)
+    return built
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }
+}
 
-  const privateKey = options.signingKey ? createPrivateKey(pem(options.signingKey)) : undefined
-  if (privateKey) files = await signFiles(files, privateKey, options.keyId)
-  const archive = tar(files)
-  const publicKey = privateKey && (createPublicKey(privateKey).export({ format: 'jwk' }) as JWK)
-  const bundle = await readBundle(archive, publicKey ? { publicKey } : { allowUnsigned: true })
-  // Opened as a service will: one it could not run fails here, and is never written.
-  await openPolicy(bundle).catch((cause: unknown) => {
-    throw new Error(`The bundle was built, and no service could load it: ${cause instanceof Error ? cause.message : String(cause)}`, { cause })
-  })
-  mkdirSync(path.dirname(options.out), { recursive: true })
-  // Whole or not at all: a service copying it meanwhile never gets half.
-  const partial = `${options.out}.${process.pid}.partial`
+/** Write a bundle whole or not at all: a service copying it meanwhile never gets half. */
+const write = (out: string, archive: Uint8Array) => {
+  mkdirSync(path.dirname(out), { recursive: true })
+  const partial = `${out}.${process.pid}.partial`
   writeFileSync(partial, archive)
-  renameSync(partial, options.out)
-  return { bundle, archive }
+  renameSync(partial, out)
+}
+
+/**
+ * The bundles an earlier build left for namespaces the policy has no more,
+ * taken away: a service given one would go on with rules nobody has. Only
+ * what says it is one namespace's bundle; whatever else is there stays.
+ */
+const clearParts = (dir: string, parts: readonly Built[]) => {
+  if (!existsSync(dir)) return
+  const now = new Set(parts.map(({ out }) => path.basename(out)))
+  for (const file of readdirSync(dir)) {
+    if (!file.endsWith(MINIFIED_ARCHIVE) || now.has(file)) continue
+    const from = path.join(dir, file)
+    try {
+      const manifest = untar(readFileSync(from)).get('.manifest')
+      if (manifest && minifiedIn(JSON.parse(manifest.toString('utf8')) as Bundle['manifest'])?.only) rmSync(from)
+    } catch {
+      // No bundle: not a build's to remove.
+    }
+  }
 }
 
 /**

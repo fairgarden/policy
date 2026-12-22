@@ -1,14 +1,27 @@
-import { gunzipSync, gzipSync } from 'node:zlib'
+import { promisify } from 'node:util'
+import { brotliCompress, brotliDecompressSync, constants, gunzipSync, gzipSync } from 'node:zlib'
 
 /** Far more than any policy: a bundle that unpacks to more is refused, not read. */
 export const MAX_UNPACKED = 64 * 1024 * 1024
 
 /**
- * Every file in a gzipped tarball, by name without a leading `/` or `./`:
- * what `opa build` writes. Directories and links are skipped.
+ * A bundle's tarball, out of whichever compression it came in: gzip, as opa
+ * writes and reads one; Brotli, as a minified one is; or none, where whatever
+ * served it said how it was compressed, and what fetched it has undone that.
+ */
+const unpacked = (archive: Uint8Array): Buffer => {
+  if (archive[0] === 0x1f && archive[1] === 0x8b) return gunzipSync(archive, { maxOutputLength: MAX_UNPACKED })
+  const bytes = Buffer.from(archive.buffer, archive.byteOffset, archive.byteLength)
+  if (bytes.subarray(257, 262).toString('latin1') === 'ustar') return bytes
+  return brotliDecompressSync(archive, { maxOutputLength: MAX_UNPACKED })
+}
+
+/**
+ * Every file in a compressed tarball, by name without a leading `/` or `./`:
+ * what `opa build` writes, or `tarBrotli`. Directories and links are skipped.
  */
 export const untar = (archive: Uint8Array): Map<string, Buffer> => {
-  const tar = gunzipSync(archive, { maxOutputLength: MAX_UNPACKED })
+  const tar = unpacked(archive)
   const field = (header: Buffer, start: number, end: number) =>
     header.subarray(start, end).toString('utf8').replace(/\0[\s\S]*$/, '').trim()
   const files = new Map<string, Buffer>()
@@ -26,8 +39,8 @@ export const untar = (archive: Uint8Array): Map<string, Buffer> => {
   return files
 }
 
-/** A gzipped ustar archive of these files, as `opa build` writes one. */
-export const tar = (files: Map<string, Uint8Array>): Uint8Array => {
+/** A ustar archive of these files. */
+const packed = (files: Map<string, Uint8Array>): Buffer => {
   const blocks: Buffer[] = []
   for (const [name, bytes] of files) {
     const header = Buffer.alloc(512)
@@ -51,5 +64,20 @@ export const tar = (files: Map<string, Uint8Array>): Uint8Array => {
     header.write(`${header.reduce((sum, byte) => sum + byte, 0).toString(8).padStart(6, '0')}\0 `, 148)
     blocks.push(header, Buffer.from(bytes), Buffer.alloc((512 - (bytes.length % 512)) % 512))
   }
-  return gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)]))
+  return Buffer.concat([...blocks, Buffer.alloc(1024)])
+}
+
+/** A gzipped archive of these files, as `opa build` writes one, for anything that reads a bundle. */
+export const tar = (files: Map<string, Uint8Array>): Uint8Array => gzipSync(packed(files))
+
+const brotli = promisify(brotliCompress)
+
+/**
+ * The same, in Brotli: about a third smaller, since what opa compiles for one
+ * policy is much like the next one's, further back than gzip looks. Only the
+ * services here read it; opa does not.
+ */
+export const tarBrotli = async (files: Map<string, Uint8Array>): Promise<Uint8Array> => {
+  const archive = packed(files)
+  return brotli(archive, { params: { [constants.BROTLI_PARAM_LGWIN]: constants.BROTLI_MAX_WINDOW_BITS, [constants.BROTLI_PARAM_SIZE_HINT]: archive.byteLength } })
 }

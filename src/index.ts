@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { loadEngine, type Engine } from './engines.ts'
+import { holds, loadEngine, type Engine } from './engines.ts'
 import type { Disclosure } from './disclose.ts'
 import { erase, record } from './log.ts'
 import type { DecisionLogEntry, DecisionLogger, Decisions, EngineName, PolicySource } from './types.ts'
@@ -9,9 +9,17 @@ export { erase, jsonLinesLogger } from './log.ts'
 export { BundleRejectedError, readBundle, type Bundle, type BundleTrust, type Manifest } from './bundle.ts'
 export { disclose, type DisclosedPackage, type Disclosure, type RelatedResource } from './disclose.ts'
 export type { Layer } from './layers.ts'
+export type { Minified } from './minify.ts'
 export { policySourceFromEnv } from './env.ts'
-export { DEPLOYMENT_BUNDLE, deploymentBundle } from './deployment.ts'
+export { DEPLOYMENT_BUNDLE, DEPLOYMENT_MINIFIED, deploymentBundle, deploymentMinified } from './deployment.ts'
 export { BUILTINS } from './builtins.ts'
+
+/** Keeps a revision of the policy, for its decisions to be read beside later. */
+export interface KeepRevision {
+  (disclosure: Disclosure): void | Promise<void>
+  /** Whether this revision is kept already: asked first, so that what a policy says is read only when it is not. */
+  has?: (revision: string) => boolean | Promise<boolean>
+}
 
 export interface PolicyOptions<D extends Decisions> {
   /** The Rego package the decisions are rules in, as a path or dotted: `fairgarden/id`. */
@@ -34,9 +42,11 @@ export interface PolicyOptions<D extends Decisions> {
    * Called for each revision of the organization's policy this runs, until
    * it succeeds, to keep it — `drizzleRevisions(...).record` — so every
    * decision can be traced to the rules that made it. A failure is reported
-   * and tried again with the next decision; it never stops one.
+   * and tried again with the next decision; it never stops one. Not called
+   * where the rules are nowhere to be read: an OPA server's, or a minified
+   * bundle's whose `source` does not say where the `whole` one is.
    */
-  onRevision?: (disclosure: Disclosure) => void | Promise<void>
+  onRevision?: KeepRevision
   /** How long an OPA server gets to answer. Default 2 seconds. */
   timeoutMs?: number
   fetch?: typeof fetch
@@ -52,11 +62,18 @@ export interface Policy<D extends Decisions> {
   /**
    * The organization's policy, for showing the people it governs: its
    * revision, who signed it, what each decision is for, and the Rego itself.
-   * Undefined when the built-in rules answer, or an OPA server holds the
-   * rules. Throws when the bundle was refused — unsigned, or not signed by
+   * Undefined when the built-in rules answer, an OPA server holds the
+   * rules, or the bundle is minified and its `source` does not say where the
+   * `whole` one is. Throws when the bundle was refused — unsigned, or not signed by
    * the organization — and why.
    */
   disclose(): Promise<Disclosure | undefined>
+  /**
+   * The whole bundle, as it was built, to give to whoever asks for it: any
+   * opa reads it, so anybody can check a decision for themselves. Undefined
+   * and throws as `disclose` does.
+   */
+  bundle(): Promise<Uint8Array | undefined>
   readonly engine: EngineName
 }
 
@@ -119,17 +136,21 @@ export const createPolicy = <D extends Decisions>(options: PolicyOptions<D>): Po
   // longer than an OPA server would.
   const keep = async (loadedEngine: Engine) => {
     if (!options.onRevision || !loadedEngine.disclosure || kept === loadedEngine.revision) return
+    const { onRevision } = options
+    const { revision, disclosure } = loadedEngine
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
       await Promise.race([
-        options.onRevision(loadedEngine.disclosure),
+        (async () => {
+          if (!(await onRevision.has?.(revision))) await onRevision(await disclosure())
+        })(),
         new Promise((_, reject) => {
           timer = setTimeout(() => reject(new Error(`no answer in ${timeoutMs}ms`)), timeoutMs)
         }),
       ])
-      kept = loadedEngine.revision
+      kept = revision
     } catch (error) {
-      console.error(`[policy] could not keep revision ${loadedEngine.revision}; trying again next time`, error)
+      console.error(`[policy] could not keep revision ${revision}; trying again next time`, error)
     } finally {
       clearTimeout(timer)
     }
@@ -141,7 +162,11 @@ export const createPolicy = <D extends Decisions>(options: PolicyOptions<D>): Po
       if (!options.source) return undefined
       const loadedEngine = await engine()
       await keep(loadedEngine)
-      return loadedEngine.disclosure
+      return loadedEngine.disclosure?.()
+    },
+    async bundle() {
+      if (!options.source) return undefined
+      return (await engine()).whole?.()
     },
     async decide(decision, input) {
       const path = `${pkg}/${decision}`
@@ -155,6 +180,11 @@ export const createPolicy = <D extends Decisions>(options: PolicyOptions<D>): Po
       try {
         const loadedEngine = options.source ? await engine() : undefined
         if (loadedEngine) await keep(loadedEngine)
+        // One namespace's bundle says nothing of the others: the organization may have a rule there, so the built-in one is no answer.
+        if (loadedEngine && !holds(loadedEngine, path)) {
+          revision = loadedEngine.revision
+          throw new Error(`this bundle holds only ${loadedEngine.only!.join(' and ') || 'nothing'}: ask the organization's whole policy, or the bundle that holds it`)
+        }
         if (loadedEngine?.decides(path)) {
           revision = loadedEngine.revision
           result = await loadedEngine.evaluate(path, input)

@@ -1,6 +1,7 @@
 import { desc, eq } from 'drizzle-orm'
 import { bigint, index, jsonb, pgTable, text, timestamp, type PgDatabase, type PgQueryResultHKT } from 'drizzle-orm/pg-core'
 import type { Disclosure } from './disclose.ts'
+import type { KeepRevision } from './index.ts'
 import type { DecisionLogEntry, DecisionLogger } from './types.ts'
 
 /**
@@ -120,12 +121,21 @@ export type RevisionTable = ReturnType<typeof revisionTable>
  * and read one back with `find`.
  */
 export const drizzleRevisions = (database: () => AnyDatabase | Promise<AnyDatabase>, table: RevisionTable) => ({
-  async record(disclosure: Disclosure) {
-    await (await database())
-      .insert(table)
-      .values({ revision: disclosure.revision, disclosure })
-      .onConflictDoNothing()
-  },
+  record: Object.assign(
+    async (disclosure: Disclosure) => {
+      await (await database())
+        .insert(table)
+        .values({ revision: disclosure.revision, disclosure })
+        .onConflictDoNothing()
+    },
+    {
+      // Its name alone: what a policy says can be megabytes, and is there already for all but the first to run it.
+      has: async (revision: string) => {
+        const found = await (await database()).select({ revision: table.revision }).from(table).where(eq(table.revision, revision)).limit(1)
+        return found.length > 0
+      },
+    }
+  ) satisfies KeepRevision,
   async find(revision: string): Promise<(Disclosure & { firstUsedAt: Date }) | undefined> {
     const [row] = await (await database()).select().from(table).where(eq(table.revision, revision))
     return row ? { ...row.disclosure, firstUsedAt: row.firstUsedAt } : undefined

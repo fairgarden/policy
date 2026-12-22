@@ -62,11 +62,95 @@ whose decisions have `related_resources` in their `# METADATA` — it fails
 reading the manifest. The services here read it fine; an OPA server needs
 those links left out.
 
+## Smaller bundles
+
+A whole bundle has everything the policy says, so that members can read it and
+any opa can run it. A service needs little of that to decide. `fg-policy build`
+writes smaller ones beside it, when asked:
+
+| | Written as | Has |
+| --- | --- | --- |
+| | `policies.tar.gz` | everything, for people and any opa to read |
+| `--minify` | `policies.min.tar.br` | every decision, for a service to run |
+| `--split` | `policies.split/membership.fairgarden.org.tar.br` | the decisions of one namespace, for a service that asks no others |
+
+The smaller ones leave out the Rego and what each decision is for, and are
+compressed with Brotli, which the services here read and opa does not. They
+answer as the whole one does, under its revision, and are signed as it is.
+
+The namespaces are the [standards'](/overview/layers#standards), by their
+domain, and each service's own package, as `fairgarden.members`. Nothing about
+how a policy is written or tested changes: it is compiled again for each
+namespace, and opa leaves out whatever that one's decisions never reach.
+An organization's own packages, under `handbook`, are asked from the whole or
+the minified one.
+
+A land trust's policy with two of its gardens':
+
+| Bundle | Size |
+| --- | --- |
+| whole | 839 KB |
+| minified | 225 KB |
+| `finances.fairgarden.org` | 112 KB |
+| `membership.fairgarden.org` | 79 KB |
+| `fairgarden.members` | 42 KB |
+
+### Both beside a service
+
+A service has the two of them: the smaller one decides, and the whole one is
+for whoever asks to see the policy.
+
+```text
+.policy/policies.tar.gz       the whole policy, to show and to share
+.policy/policies.min.tar.br   what this service runs
+```
+
+`fg-dist policy use --minify`, or `--only fairgarden.members`, puts them there,
+and the service finds them: nothing in it changes. For a policy from
+elsewhere, `FG_POLICY_BUNDLE` is the smaller one and `FG_POLICY_WHOLE_BUNDLE`
+the whole. The whole one is read only by `disclose()`, for the policy page; by
+`bundle()`, to give to whoever wants to run it themselves; and to keep a
+revision the first time it runs. It is refused unless it is signed by the same
+key and is the same revision as what decides.
+
+Anybody given it can check a decision with an opa of their own:
+
+```bash
+opa eval -b policies.tar.gz -i question.json data.fairgarden.members.admit
+```
+
+A bundle for one namespace refuses the rest. Asked for a decision it does not
+hold, the service throws `PolicyUnavailableError`, which is to be taken as no.
+It never uses its built-in rule there, since the organization may have one of
+its own. So several services deployed as one, as in a monolith, run the
+minified policy rather than one namespace of it.
+
+### Rules that stay small
+
+Write a rule that looks through every policy in two steps. opa compiles whatever
+follows such a look once for each policy there is, so a long rule is written
+out as many times:
+
+```rego
+# Collected first, with nothing after it to repeat.
+terms[policy] := settled if {
+	some policy
+	settled := data.handbook.club.policies[policy].terms
+}
+
+# Then looked through as a value.
+yearly contains policy if {
+	some policy, settled in terms
+	settled.every.unit == "year"
+}
+```
+
 ## Settings
 
 | Variable | |
 | --- | --- |
 | `FG_POLICY_BUNDLE` | a bundle from elsewhere, as a path or https URL, which must be signed; or `none` for the built-in rules |
+| `FG_POLICY_WHOLE_BUNDLE` | where the whole bundle is, when `FG_POLICY_BUNDLE` is a [smaller one](#smaller-bundles): read only to show the policy, or keep it |
 | `FG_POLICY_PUBLIC_KEY` | the organization's public key: PEM, a JWK, or a JWK Set; text or base64 |
 | `FG_POLICY_ALLOW_UNSIGNED` | `true` to run an unsigned `FG_POLICY_BUNDLE`, for trying policy locally |
 | `FG_POLICY_OPA_URL` | an OPA server to ask instead |

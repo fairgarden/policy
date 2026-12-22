@@ -1,6 +1,7 @@
 import { parse } from 'yaml'
-import { isSourcePath, type Annotations, type Bundle } from './bundle.ts'
+import { isSourcePath, regoPath, type Annotations, type Bundle } from './bundle.ts'
 import { COMMIT_KEY, LAYERS_KEY, type Layer } from './layers.ts'
+import { MINIFIED_KEY, minifiedIn, type Minified } from './minify.ts'
 import { PACKAGE_LINE, segmentsOf } from './packages.ts'
 
 /**
@@ -21,6 +22,8 @@ export interface Disclosure {
   layers: Layer[]
   /** The commit it was built from, where the build knew it. */
   commit?: string
+  /** How it is minified, where it is: its rules, and what each decision is for, are then in the whole bundle alone. */
+  minified?: Minified
   packages: DisclosedPackage[]
   /** The settings the rules read. */
   data: unknown
@@ -101,7 +104,8 @@ export const disclose = (bundle: Bundle): Disclosure => {
     return packages.get(name)!
   }
 
-  const { [LAYERS_KEY]: listed, [COMMIT_KEY]: commit, ...organization } = bundle.manifest.metadata ?? {}
+  const { [LAYERS_KEY]: listed, [COMMIT_KEY]: commit, [MINIFIED_KEY]: _minified, ...organization } = bundle.manifest.metadata ?? {}
+  const minified = minifiedIn(bundle.manifest)
   const layers = Array.isArray(listed) ? (listed as Layer[]) : []
   // Longest first, so a layer inside another is matched before it.
   const layerOf = (path: string) =>
@@ -112,7 +116,7 @@ export const disclose = (bundle: Bundle): Disclosure => {
   const written = files.some(([name]) => isSourcePath(name))
   for (const [file, bytes] of files) {
     if (written ? !isSourcePath(file) : !file.endsWith('.rego')) continue
-    const path = written ? file.slice('sources/'.length, -'.txt'.length) : file
+    const path = written ? regoPath(file) : file
     const source = Buffer.from(bytes).toString('utf8')
     const declared = PACKAGE_LINE.exec(source)?.[1]
     if (!declared) continue
@@ -151,6 +155,7 @@ export const disclose = (bundle: Bundle): Disclosure => {
     organization,
     layers,
     ...(typeof commit === 'string' ? { commit } : {}),
+    ...(minified ? { minified } : {}),
     packages: [...packages.values()].sort((a, b) => a.name.localeCompare(b.name)),
     data: bundle.data,
   }

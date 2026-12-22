@@ -3,6 +3,7 @@ import { loadPolicy } from '@open-policy-agent/opa-wasm'
 import { BUILTINS } from './builtins.ts'
 import { readBundle, type Bundle } from './bundle.ts'
 import { disclose, type Disclosure } from './disclose.ts'
+import { isUnder, minifiedIn } from './minify.ts'
 import type { PolicySource } from './types.ts'
 
 export interface Engine {
@@ -11,8 +12,16 @@ export interface Engine {
   evaluate(path: string, input: unknown): Promise<unknown>
   /** Whether the rules decide this, or leave it to the built-in rules. */
   decides(path: string): boolean
-  /** The rules, for the people they govern. Absent when they are held elsewhere. */
-  disclosure?: Disclosure
+  /** The packages whose decisions it holds, as paths, where it holds only some: any other is asked elsewhere. */
+  only?: readonly string[]
+  /**
+   * The whole bundle, as it was built, for anybody to read with an opa of
+   * their own; and what it says, for the people it governs. Neither is read
+   * until it is asked for. Absent when the rules are held elsewhere: by a
+   * server, or in a whole bundle nobody said where to find.
+   */
+  whole?: () => Promise<Uint8Array>
+  disclosure?: () => Promise<Disclosure>
 }
 
 /** WebAssembly's memory comes in pages of this many bytes. */
@@ -50,18 +59,43 @@ const download = async (url: string, fetcher: typeof fetch): Promise<Uint8Array>
   return bytes
 }
 
+/** A bundle's bytes, from a URL or a path. */
+const bytesAt = (at: string, fetcher: typeof fetch): Promise<Uint8Array> => (/^https?:\/\//.test(at) ? download(at, fetcher) : readFile(at))
+
+/** `read`, once: whoever asks while it is read, or after, has the same; where it failed, the next to ask tries again. */
+const once = <T>(read: () => Promise<T>): (() => Promise<T>) => {
+  let reading: Promise<T> | undefined
+  return () =>
+    (reading ??= read().catch((error: unknown) => {
+      reading = undefined
+      throw error
+    }))
+}
+
 const bundle = async (source: Extract<PolicySource, { engine: 'bundle' }>, fetcher: typeof fetch): Promise<Engine> => {
-  const archive =
-    typeof source.source !== 'string'
-      ? source.source
-      : /^https?:\/\//.test(source.source)
-        ? await download(source.source, fetcher)
-        : await readFile(source.source)
+  const archive = typeof source.source === 'string' ? await bytesAt(source.source, fetcher) : source.source
   const read = await readBundle(archive, source)
   const policy = await openPolicy(read)
+  const { revision } = read
+  const minified = minifiedIn(read.manifest)
+  const { whole: elsewhere } = source
+  // What is shown is what is run: signed by the same key, and the same revision.
+  const wholeOf = async () => {
+    const bytes = typeof elsewhere === 'string' ? await bytesAt(elsewhere, fetcher) : await elsewhere!()
+    const found = await readBundle(bytes, source)
+    if (minifiedIn(found.manifest)) throw new Error('The bundle said to be the whole policy is minified: there is nothing in it to show.')
+    if (found.revision !== revision) throw new Error(`The whole policy is revision ${found.revision}, and this service runs ${revision}.`)
+    return { bytes, found }
+  }
+  const shown = !minified
+    ? { whole: async () => archive, disclosure: once(async () => disclose(await readBundle(archive, source))) }
+    : elsewhere
+      ? { whole: async () => (await wholeOf()).bytes, disclosure: once(async () => disclose((await wholeOf()).found)) }
+      : {}
   return {
-    revision: read.revision,
-    disclosure: disclose(read),
+    revision,
+    ...(minified?.only ? { only: minified.only } : {}),
+    ...shown,
     decides: (path) => path in policy.entrypoints,
     async evaluate(path, input) {
       const [first] = policy.evaluate(input, path) as Array<{ result?: unknown }>
@@ -88,6 +122,9 @@ const server = (url: string, timeoutMs: number, fetcher: typeof fetch): Engine =
     },
   }
 }
+
+/** Whether an engine can be asked this: it holds every decision, or this one's package is among those it holds. */
+export const holds = ({ only }: Engine, path: string) => !only || only.some((root) => isUnder(path, root))
 
 export const loadEngine = (source: PolicySource, timeoutMs: number, fetcher: typeof fetch) =>
   source.engine === 'bundle'
