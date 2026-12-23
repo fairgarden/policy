@@ -79,7 +79,7 @@ compressed with Brotli, which the services here read and opa does not. They
 answer as the whole one does, under its revision, and are signed as it is.
 
 The namespaces are the [standards'](/overview/layers#standards), by their
-domain, and each service's own package, as `fairgarden.members`. Nothing about
+domain, and each service's own package, as `fairgarden.events`. Nothing about
 how a policy is written or tested changes: it is compiled again for each
 namespace, and opa leaves out whatever that one's decisions never reach.
 An organization's own packages, under `handbook`, are asked from the whole or
@@ -93,7 +93,6 @@ A land trust's policy with two of its gardens':
 | minified | 225 KB |
 | `finances.fairgarden.org` | 112 KB |
 | `membership.fairgarden.org` | 79 KB |
-| `fairgarden.members` | 42 KB |
 
 ### Both beside a service
 
@@ -105,7 +104,7 @@ for whoever asks to see the policy.
 .policy/policies.min.tar.br   what this service runs
 ```
 
-`fg-dist policy use --minify`, or `--only fairgarden.members`, puts them there,
+`fg-dist policy use --minify`, or `--only membership.fairgarden.org`, puts them there,
 and the service finds them: nothing in it changes. For a policy from
 elsewhere, `FG_POLICY_BUNDLE` is the smaller one and `FG_POLICY_WHOLE_BUNDLE`
 the whole. The whole one is read only by `disclose()`, for the policy page; by
@@ -116,7 +115,7 @@ key and is the same revision as what decides.
 Anybody given it can check a decision with an opa of their own:
 
 ```bash
-opa eval -b policies.tar.gz -i question.json data.fairgarden.members.admit
+opa eval -b policies.tar.gz -i question.json data.org.fairgarden.membership.policies.joining.decision
 ```
 
 #### What is not for everybody
@@ -175,7 +174,10 @@ package handbook.club.policies.joining
 `pagesIn(shown)` gives each page with the policies read from it, for a service to show
 the words with the Rego folded away under them. A page is shown only where every policy
 on it may be, since its words are of all of them. Without one, there is what the
-metadata says. Every page is in the whole bundle and counts in its revision; a minified
+metadata says. A page's `title` has no section number, which means nothing on a page
+with others from elsewhere: `cited` says where it is, for somebody who has the document
+too. Its links go to the other pages shown, by their `id`, and one that goes to a page
+that is not shown does not name it. Every page is in the whole bundle and counts in its revision; a minified
 one has none.
 
 How many files are left out is said, as `withheld`; none of them is any less in
@@ -249,8 +251,9 @@ database of its own, so nothing is asked of the keeper to decide.
 
 Until a service says so, the keeper tries again. A service asks as well, once in
 a while and after it is deployed, in case a delivery never came. What it is
-given is for the one deployment: the next starts from its own bundle, and is
-told again.
+given is for the one deployment: the next is told again. Until it has been, the
+next goes by what the last was given, and not by its own bundle, which may say
+nothing of what the organization adopted since.
 
 Each side knows the other by its address. A delivery has a token signed with
 the key the keeper signs in to the id service with, for that one service, and

@@ -33,6 +33,36 @@ const policy = createPolicy<IdDecisions>({
 const { allow, reason } = await policy.decide('authz', input)
 ```
 
+## Asking the documents
+
+A decision can be the organization's own policy, rather than a rule a service
+ships for it to add to. Name the [standard](/overview/layers#standards) each is,
+and whichever policy of its documents says it answers that one is asked:
+
+```ts
+const policy = createPolicy<MembersDecisions>({
+  standards: { join: 'membership.fairgarden.org/policies/joining' },
+  source: policySourceFromEnv(),
+  builtIn: { join: () => ({ allow: true, reasons: {}, missing: [] }) },
+})
+
+const { allow, reasons, missing } = await policy.decide('join', {
+  tenant: 'club.example',
+  facts: { 'came-to-a-meeting': true },
+})
+```
+
+Every standard is asked with `tenant` and `facts`. Where no policy of the tenant's
+answers it, the built-in rule does: documents that say nothing of something leave it
+as the service has it. A policy that answers it and has nothing to say to what it was
+told has said no. Without a `package`, any other decision is the service's own, and no
+policy changes it. Such a rule can still turn on the documents: it is given `ask`, to ask
+another decision, and is recorded with the revision of what answered that.
+
+A service seldom knows every fact a policy asks. `asksIn(disclosure, standard, tenant)`
+gives each, with the words, the unit and the choices the policy has for it, and what
+each requirement goes by, to have somebody say the rest.
+
 ## Built-in rules
 
 Every decision has them. They answer when there is no organization policy,
@@ -53,7 +83,7 @@ reads the way an RBAC rule does. Put who the decision is about in
 
 `decide` throws `PolicyUnavailableError` when a decision cannot be made: the
 rule has no value for the input, the bundle cannot be read or was refused,
-the OPA server does not answer, a built-in rule throws. Treat it as no. A
+the OPA server does not answer or has not loaded its policy yet, a built-in rule throws. Treat it as no. A
 refused bundle decides nothing at all, not even what the built-in rules
 would: running rules nobody vouched for is worse than running none. The
 failure is logged like any other decision, with `error` in place of `result`.

@@ -364,12 +364,12 @@ describe('the pages of an organization’s documents', () => {
       { ...one('not-its'), about: undefined },
     ]
     expect(pagesIn({ packages, layers })).toEqual([
-      { title: 'Section 2.9: The ninth', words: 'Before it.', packages: ['ninth', 'also-ninth'] },
-      { title: 'Section 2.10: The tenth', words: 'Last.', packages: ['tenth'] },
-      { title: 'Section 3.1: Nothing yet', packages: ['empty'] },
-      { title: 'Policy 1.1: Dues', words: 'Each pays.', packages: ['dues'] },
-      { title: 'The alone', packages: ['alone'] },
-      { title: 'Section 1.1: The trust', words: 'It is.', packages: ['trust'] },
+      { id: 'ninth', title: 'The ninth', cited: { in: 'bylaws', number: '2.9' }, words: 'Before it.', packages: ['ninth', 'also-ninth'] },
+      { id: 'tenth', title: 'The tenth', cited: { in: 'bylaws', number: '2.10' }, words: 'Last.', packages: ['tenth'] },
+      { id: 'empty', title: 'Nothing yet', cited: { in: 'bylaws', number: '3.1' }, packages: ['empty'] },
+      { id: 'dues', title: 'Dues', cited: { in: 'procedures', number: '1.1' }, words: 'Each pays.', packages: ['dues'] },
+      { id: 'alone', title: 'The alone', packages: ['alone'] },
+      { id: 'trust', title: 'The trust', cited: { in: 'bylaws', number: '1.1' }, words: 'It is.', packages: ['trust'] },
     ])
   })
 })

@@ -14,42 +14,40 @@ nothing is.
 
 ## Who may join — with id and members today
 
-The members service asks `admit` when someone who is not a member wants to
-join, with what the id service vouches for about them and the member whose
-referral link they came with. Its own rules let anyone join; an
-organization's say otherwise. From `apps/members/examples/admission`:
+The members service asks the standard
+`membership.fairgarden.org/policies/joining` when someone who is not a member
+wants to join, with what is known of them. Where no document answers it, anyone
+with a verified email address may. From `apps/members/examples/admission`, where
+the words are in the `page.md` beside it:
 
 ```rego
-package fairgarden.members
+package handbook.club.policies.joining
 
 import rego.v1
 
-# Article II §1: new members join on probation.
-status := "probationary"
+# METADATA
+# title: Becoming a member
+# entrypoint: true
+# custom:
+#   kind: permission
+#   standard: membership.fairgarden.org/policies/joining
+decision := {"allow": allow, "reasons": reasons, "missing": missing}
 
-# Article II §2: with an email address the id service has verified.
-unmet["email"] := "Verify your email address in your account first." if not input.applicant.email_verified
+facts := ["vouched-by-member", "is-who-it-is-for", "applicant-hours"]
 
-# Article II §3: referred by an active member.
-unmet["referral"] := "A member needs to refer you. Ask one for a referral link." if {
-	not input.referral.by.status == "active"
-}
+missing := [fact | some fact in facts; not fact in object.keys(input.facts)]
 
-# Article II §4: living in the area, which needs where you live, from your
-# account — so Members asks for it.
-extra_scopes contains "residential_address"
+default allow := false
 
-unmet["area"] := sprintf("Membership is open to people who live in %s.", [club_area.name]) if {
-	input.applicant.residential_address.postal_code
-	not in_club_area
+allow if {
+	count(missing) == 0
+	count(reasons) == 0
 }
 ```
 
-An applicant sees every unmet requirement at once, and can share what they
-held back, fix their account, or check again. Where they live is as they gave
-it to the id service, which does not verify addresses; without its settings,
-the example treats nobody as living in the area, rather than everybody. When referrals are required, the first members are added with
-`pnpm members add`.
+An applicant sees everything it takes at once. Members knows for itself whether
+an active member referred them. The rest is confirmed by whoever the documents
+say looks applicants over, and the policy decides again.
 
 ## Beyond membership
 

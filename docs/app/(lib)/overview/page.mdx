@@ -87,6 +87,7 @@ asked, and what it answers.
 <summary>Outline</summary>
 
 - Sections:
+  - Asking the documents
   - Built-in rules
   - Inputs
   - Failing closed
@@ -97,8 +98,10 @@ asked, and what it answers.
 
 ## Rego
 
-Each decision is a rule of the same name in the service's Rego package:
-`fairgarden/members/admit` is the rule `admit` in `package fairgarden.members`.
+Each decision that is a service's own is a rule of the same name in its Rego
+package: `fairgarden/events/approve` is the rule `approve` in
+`package fairgarden.events`. One asked of the organization's documents is the
+decision of whichever policy answers its [standard](/overview/layers#standards).
 
 <details>
 

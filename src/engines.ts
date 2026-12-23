@@ -107,19 +107,32 @@ const bundle = async (source: Extract<PolicySource, { engine: 'bundle' }>, fetch
 
 const server = (url: string, timeoutMs: number, fetcher: typeof fetch): Engine => {
   const base = url.replace(/\/+$/, '')
+  const ask = async (path: string, input: unknown) => {
+    const response = await fetcher(`${base}/v1/data/${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ input }),
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    if (!response.ok) throw new Error(`OPA answered ${response.status}`)
+    return ((await response.json()) as { result?: unknown }).result
+  }
   return {
     revision: `server ${base}`,
     // The server holds the rules; asking is the only way to know.
     decides: () => true,
+    /**
+     * A server answers nothing to what no rule says, and to anything until its
+     * bundles are there. Only the first is an answer: nobody is let in because
+     * a server has just started. So what it says nothing to is asked again,
+     * once it has said that they are.
+     */
     async evaluate(path, input) {
-      const response = await fetcher(`${base}/v1/data/${path}`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ input }),
-        signal: AbortSignal.timeout(timeoutMs),
-      })
-      if (!response.ok) throw new Error(`OPA answered ${response.status}`)
-      return ((await response.json()) as { result?: unknown }).result
+      const result = await ask(path, input)
+      if (result !== undefined) return result
+      const health = await fetcher(`${base}/health?bundles`, { signal: AbortSignal.timeout(timeoutMs) })
+      if (!health.ok) throw new Error('OPA has not loaded its policy yet')
+      return ask(path, input)
     },
   }
 }

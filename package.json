@@ -31,6 +31,14 @@
       "types": "./dist/delivery.d.ts",
       "default": "./dist/delivery.js"
     },
+    "./drafting": {
+      "types": "./dist/drafting.d.ts",
+      "default": "./dist/drafting.js"
+    },
+    "./signals": {
+      "types": "./dist/signals.d.ts",
+      "default": "./dist/signals.js"
+    },
     "./build": {
       "types": "./dist/build.d.ts",
       "default": "./dist/build.js"

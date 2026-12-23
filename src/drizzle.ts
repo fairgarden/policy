@@ -202,6 +202,15 @@ export const drizzleDeliveries = (database: () => AnyDatabase | Promise<AnyDatab
       .where(and(eq(table.tenant, tenant), eq(table.base, base)))
     return row
   },
+  async last(tenant) {
+    const [row] = await (await database())
+      .select({ base: table.base, version: table.version, revision: table.revision, adoptedAt: table.adoptedAt })
+      .from(table)
+      .where(eq(table.tenant, tenant))
+      .orderBy(desc(table.adoptedAt), desc(table.receivedAt))
+      .limit(1)
+    return row
+  },
   async keep(delivered) {
     const using = await database()
     const { tenant: _tenant, base: _base, ...said } = delivered

@@ -211,6 +211,10 @@ export const answersIn = (files: readonly RegoText[], tenancy?: Tenancy): { stan
           throw new LinkError(`${file}: ${pkg}.${rule} answers ${JSON.stringify(custom.standard)}, which is not the name of a standard, as finances.fairgarden.org/policies/budget.`)
         }
         const name = custom.standard
+        // Unsaid, a permission whose rule has no value would be taken for a policy that says nothing, and the service's own rule would answer.
+        if (!KINDS.includes(custom.kind as Kind)) {
+          throw new LinkError(`${file}: ${pkg}.${rule} answers ${name}, and does not say what kind of answer it is: give its custom.kind as one of ${KINDS.join(', ')}.`)
+        }
         const others = standards.get(name) ?? []
         // One policy answers a standard in each layer, for each tenant: tenants' own documents, side by side, each answer for theirs.
         const twice = others.find((other) => other.layer === layer && overlap(other.tenants, tenants))
@@ -244,6 +248,9 @@ const sortedImports = (lines: string[]) =>
     for (let at = 0; at < Math.min(pa.length, pb.length); at += 1) if (pa[at] !== pb[at]) return pa[at] < pb[at] ? -1 : 1
     return pa.length - pb.length
   })
+
+/** What a permission is where the policy that answers it does not. */
+const NO_ANSWER = '{"allow": false, "reasons": {"no-answer": "The policy has no answer to what it was told."}, "missing": []}'
 
 /** Who answers, as a list for its description: "a, b and c". */
 const listed = (items: readonly string[]) => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`)
@@ -314,7 +321,12 @@ export const standardRego = (pkg: string, name: string, answers: readonly Answer
     const tenants = forTenants(answer.tenants)
     return tenants ? `{\n\t${tenants}\n\t${asked}\n}` : asked
   }
-  if (ordered.length === 1) return [...head, ...told, ...entry, `decision := answer if ${guarded(ordered[0], 0)}`, ''].join('\n')
+  if (ordered.length === 1) {
+    // A policy whose rule has nothing to say to what it was told has not said yes: nor is that the same as no policy at all.
+    const forWhich = forTenants(ordered[0].tenants)
+    const otherwise = kind === 'permission' ? [` else := ${NO_ANSWER}${forWhich ? ` if ${forWhich}` : ''}`] : []
+    return [...head, ...told, ...entry, `decision := answer if ${tenanted || otherwise.length === 0 ? guarded(ordered[0], 0) : `{\n\t${guarded(ordered[0], 0)}\n}`}${otherwise.join('')}`, ''].join('\n')
+  }
 
   // Each layer once: tenants' answers can share one.
   const layers = [...new Set(ordered.map((answer) => answer.layer + 1))]
