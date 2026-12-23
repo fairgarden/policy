@@ -154,6 +154,29 @@ describe('an OPA server', () => {
     server!.close()
     await expect(policy.decide('authz', { user: 'bob' })).rejects.toThrow(PolicyUnavailableError)
   })
+
+  it('that has not loaded its policy yet is no answer to what the organization’s documents decide', async () => {
+    let loaded = false
+    const url = await serve((req, res) => {
+      if (req.url!.startsWith('/health')) res.statusCode = loaded ? 200 : 500
+      res.end('{}')
+    })
+    const { policy, log } = example({ engine: 'server', url }, { standards: { authz: 'membership.fairgarden.org/policies/joining' } })
+    await expect(policy.decide('authz', { user: 'alice' })).rejects.toThrow(PolicyUnavailableError)
+    expect(log[0].error).toMatch(/has not loaded its policy/)
+    loaded = true
+    expect(await policy.decide('authz', { user: 'alice' })).toEqual({ allow: true })
+  })
+
+  it('that loads its policy while it is asked is asked again, and its answer counts', async () => {
+    let loaded = false
+    const url = await serve((req, res) => {
+      if (req.url!.startsWith('/health')) loaded = true
+      res.end(loaded && !req.url!.startsWith('/health') ? '{"result":{"allow":false}}' : '{}')
+    })
+    const { policy } = example({ engine: 'server', url }, { standards: { authz: 'membership.fairgarden.org/policies/joining' } })
+    expect(await policy.decide('authz', { user: 'alice' })).toEqual({ allow: false })
+  })
 })
 
 describe.skipIf(!hasOpa)("the organization's bundle", () => {

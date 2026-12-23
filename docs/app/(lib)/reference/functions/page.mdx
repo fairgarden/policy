@@ -16,6 +16,8 @@ import {
 } from '@fairgarden/policy'
 import { decisionLogTable, drizzleLogger, revisionTable, drizzleRevisions, toEntry, newestFirst } from '@fairgarden/policy/drizzle'
 import { receivePolicy, deliveredPolicies, announcePolicy } from '@fairgarden/policy/delivery'
+import { draftsOf, sendDraft, readDraftRequest } from '@fairgarden/policy/drafting'
+import { revokeSessions, receiveEvent } from '@fairgarden/policy/signals'
 import { buildBundle, rebuild, testLayers, findLayers, findOpa } from '@fairgarden/policy/build'
 ```
 
@@ -23,7 +25,9 @@ import { buildBundle, rebuild, testLayers, findLayers, findOpa } from '@fairgard
 
 | Option | |
 | --- | --- |
-| `package` | the service's Rego package, as a path or dotted |
+| `package` | the service's Rego package, as a path or dotted; without it, a decision that is no standard is always the built-in rule's |
+| `name` | what those are recorded as being in, as `fairgarden/id` |
+| `standards` | the [standard](/overview/decisions#asking-the-documents) each decision is, where the organization's documents make it |
 | `builtIn` | a function per decision: the rules when the policy has none |
 | `source` | the organization's policy; usually `policySourceFromEnv()` |
 | `loggers` | where every decision is recorded |
@@ -82,9 +86,13 @@ its `whole`), or undefined for the built-in rules. See
   With the policy as it is now as `latest`, what nobody outside is to read any more is
   not shown as it was built, either.
 - `pagesIn({ packages, layers })` — those packages as pages to read, the organization's
-  own before a parent's, each with its `title`, its `words` in Markdown, and which
-  `packages` are read from it. `readPage(text)` does one `page.md`: its title, and its
-  words without comments or the links under them.
+  own before a parent's: each with an `id` to link to it by, its `title` without its
+  number, where that is `cited` as `{ in, chapter?, number?, item? }`, the `policy` it
+  is, its `words` in Markdown, and which `packages` are read from it. `readPage(text)`
+  does one `page.md`: its title, and its words without comments or the links under them.
+- `asksIn(disclosure, standard, tenant?)` — what each policy that answers a standard has
+  to be told: its `facts`, with their labels, units and choices, and its `requirements`,
+  each with its reason and the facts it goes by.
 - `withLatest(disclosure, latest, only, { standards?, tenant? })` — the same, with the
   policies marked `about` as they are in `latest`: adopted since the service was
   deployed.
@@ -147,6 +155,47 @@ For either:
 - `askingToken({ issuer, key, audience })` and
   `whoAsks(request, { audience, among })` — a request one service signs for
   another, and which of those it may be from.
+
+## Drafts from a service
+
+From `@fairgarden/policy/drafting`: a service has somebody change a policy it
+goes by where they do the work it is for, as what a membership application
+asks. The keeper makes a draft of it, once they let the service there. Only a
+form can be sent, for now.
+
+For the service, each with `{ issuer, key, to, user }`: its own URL, the key it
+signs with, the keeper's URL, and the `sub` of whoever it is for.
+
+- `draftsOf(drafting, standard)` — whether they let it, where they do, the policy
+  as it is now or what to start from where there is none, and any draft of it
+  underway. `status.keptElsewhere` says that no draft can be of it, and why:
+  the `repository` has it, or another `organization` does.
+- `sendDraft(drafting, { metadata?, spec })` — what they put together: the
+  `standard`, the `form`, and a `message`. Throws a `DraftRefusedError`, whose
+  `reason` is `NotGranted`, `NotTheirs`, `KeptElsewhere` or `Conflict` where that
+  is why.
+
+For the keeper:
+
+- `readDraftRequest(request, { audience, among })` — for whom, of which policy, and
+  what it says; undefined where it is not from one of those services, or not as it
+  was signed.
+
+## Signing in again
+
+From `@fairgarden/policy/signals`: a service knows what somebody is to the
+organization from when they signed in there. Where that changes, the service that
+keeps it says so at once, and they sign in again. It is CAEP's `session-revoked`
+event of the OpenID Shared Signals Framework, pushed from one service of a site to
+another (RFC 8935), and says nothing of what changed.
+
+- `revokeSessions({ issuer, key, to }, { issuer, sub }, reason?)` — the first says
+  who tells whom, as for a draft; the second is the site's id service and whom it
+  is about. Throws where it is not taken.
+- `receiveEvent(request, { audience, subjects, among, revoke })` — answers it.
+  `subjects` is the id service's issuer, `among` the services listened to, and
+  `revoke(sub)` ends the sessions somebody has. An event of another kind is taken,
+  and nothing comes of it.
 
 ## Loggers
 

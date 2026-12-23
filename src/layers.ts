@@ -208,6 +208,32 @@ const checkOwnership = (layers: ReadonlyArray<Layer & { dir: string }>, texts: r
   return { written: new Set([...services, ...owner.keys()]), services, read }
 }
 
+/** What the services' own packages are under, each by its name: `fairgarden.members`. */
+const SERVICES = 'fairgarden'
+
+/**
+ * Nobody writes rules that decide nothing. An organization adds to a
+ * service's rules in the service's package, and where no service here ships
+ * that one, as when it has come to ask the documents instead, what was added
+ * would be left out of every decision, and what it forbade allowed. Unless
+ * something does ask it: a decision of its own, or another package.
+ */
+const checkAsked = (layers: ReadonlyArray<Layer>, texts: readonly RegoText[], services: ReadonlySet<string>) => {
+  const files = texts.map((file) => ({ ...file, ...annotationsIn(file.text) }))
+  const related = (one: string, other: string) => one === other || one.startsWith(`${other}.`) || other.startsWith(`${one}.`)
+  for (const { layer, file, pkg } of files) {
+    if (!pkg?.startsWith(`${SERVICES}.`) || layers[layer].role === 'base' || [...services].some((shipped) => related(pkg, shipped))) continue
+    const asked = files.some((other) =>
+      other.pkg !== undefined && related(other.pkg, pkg) ? other.annotated.some(({ annotation }) => annotation.entrypoint === true) : other.text.includes(`data.${pkg}`)
+    )
+    if (!asked) {
+      throw new LinkError(
+        `${file} adds to ${pkg}, and no service here has rules there to add to: nothing asks it, so it would decide nothing. Where the service asks the organization's documents now, write a policy that answers the standard it asks, with custom.standard.`
+      )
+    }
+  }
+}
+
 /**
  * Lay the layers out in `into`, ready for `opa build` or `opa test`: each
  * layer's Rego under its own path, settings merged at theirs, each standard's
@@ -272,6 +298,7 @@ export const assemble = (
 
   // Each standard's package, from what every layer says it answers; never one a layer writes itself.
   const { written, services, read } = checkOwnership(layers, texts)
+  checkAsked(layers, texts, services)
   // Where the bundle serves several tenants, each with documents of its own, the organization's manifest says whose each root is.
   const tenancy = tenancyIn(manifest.metadata?.tenants)
   const linked = linkedRego(texts, tenancy, asking)

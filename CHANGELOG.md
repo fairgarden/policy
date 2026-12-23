@@ -2,6 +2,13 @@
 
 ## 0.1.0-alpha.6
 
+- A service can ask an organization's own policies, in place of rules it ships: `createPolicy()` takes the `standards` its decisions are, and answers by its built-in rule where the documents say nothing. `package` is optional. `asksIn()` gives what a policy has to be told, for somebody to say what the service cannot know. A permission whose rule has no answer is no, and an OPA server that has not loaded its policy is asked again later ([#22](https://github.com/fairgarden/policy/pull/22))
+- **Breaking:** a policy that answers a standard says its `custom.kind`, or the build refuses it. So are rules added to a service's package that no service there ships and nothing asks: they would decide nothing ([#22](https://github.com/fairgarden/policy/pull/22))
+- A service deployed again with another policy goes by what it was last given until it has been given its own. Before, it went by what it was deployed with for that time, whatever had been adopted since. A `DeliveryStore` has `last()` for it ([#22](https://github.com/fairgarden/policy/pull/22))
+- **Breaking:** `pagesIn()` gives a page's title without its section number, and says where it is in `cited`, with an `id` to link to it by and the `policy` it is. Its links go to the other pages shown, and one to a page that is not shown no longer names it. A page that has one item of a section is read as that ([#22](https://github.com/fairgarden/policy/pull/22))
+- A service can write drafts of the policies it goes by for somebody who lets it: `@fairgarden/policy/drafting` has both sides, signed as a delivery is, for one person, one policy and what it says ([#22](https://github.com/fairgarden/policy/pull/22))
+- A service can tell another at once that somebody has to sign in there again, as when what they are to the organization has changed: `@fairgarden/policy/signals`, with CAEP's `session-revoked` event, pushed between the services of a site ([#22](https://github.com/fairgarden/policy/pull/22))
+
 ## 0.1.0-alpha.5
 
 - A bundle of any size loads. Before, one whose rules had more than about 260 KB to say could not be loaded by a service, as an organization's with a parent's beneath it has. `fg-policy build` now opens what it built, and fails where no service could ([#17](https://github.com/fairgarden/policy/pull/17))

@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { createLocalJWKSet, createRemoteJWKSet, customFetch, decodeJwt, importJWK, jwtVerify, SignJWT, type JWK, type JWTPayload, type JWTVerifyGetKey } from 'jose'
+import { createLocalJWKSet, importJWK, SignJWT, type JWK, type JWTVerifyGetKey } from 'jose'
 import { readBundle } from './bundle.ts'
 import { deploymentBundle } from './deployment.ts'
 import { atMost } from './at-most.ts'
 import { openPolicy } from './engines.ts'
 import { sourcesOf } from './sources.ts'
+import { bearerOf, claimedIssuer, publishedBy, TOKEN_AGE, verifyToken } from './tokens.ts'
 import type { PolicySource } from './types.ts'
 
 /**
@@ -30,6 +31,7 @@ import type { PolicySource } from './types.ts'
  */
 
 export { atMost, TooLargeError } from './at-most.ts'
+export { claimedIssuer, KEYS_PATH } from './tokens.ts'
 
 export const DELIVERY_VERSION = 'policy.fairgarden.org/v1alpha1'
 export const DELIVERY_TOKEN_TYPE = 'fg-policy-delivery+jwt'
@@ -42,17 +44,13 @@ export const ASKING_TOKEN_TYPE = 'fg-policy-request+jwt'
 /** Where each side is asked, under its own URL. */
 export const DELIVERIES_PATH = '/api/v1alpha1/policydeliveries'
 export const BUNDLES_PATH = '/api/v1alpha1/policybundles'
-export const KEYS_PATH = '/auth/jwks'
 
 /** Long enough to compile a policy while the service waits. */
-const TOKEN_AGE = '5m'
 const TIMEOUT_MS = 60_000
 /** Far more than any policy. */
 const MAX_BYTES = 32 * 1024 * 1024
 /** Far more than a delivery, or the answer to one, has to say. */
 const MAX_SAID = 64 * 1024
-/** How long a key that is no longer published can still be taken for one that is. */
-const KEYS_KEPT_MS = 60_000
 
 export interface PolicyDelivery {
   apiVersion: typeof DELIVERY_VERSION
@@ -106,6 +104,8 @@ export interface DeliveryStore {
   find(tenant: string, base: string): Promise<DeliveredPolicy | undefined>
   /** Which it is, without reading it. */
   peek(tenant: string, base: string): Promise<Pick<DeliveredPolicy, 'version' | 'revision' | 'adoptedAt'> | undefined>
+  /** Which the site was given last, for any deployment. */
+  last(tenant: string): Promise<Pick<DeliveredPolicy, 'base' | 'version' | 'revision' | 'adoptedAt'> | undefined>
   /** Keep it, unless what is there was adopted later. */
   keep(delivered: DeliveredPolicy): Promise<void>
 }
@@ -152,18 +152,6 @@ export const announcePolicy = async ({ issuer, key, to, version, adoptedAt, typ 
   return answer.response
 }
 
-const bearerOf = (request: Request) => /^Bearer (\S+)$/i.exec(request.headers.get('authorization') ?? '')?.[1]
-
-const verifyToken = async (token: string | undefined, keys: JWTVerifyGetKey, { issuer, audience, typ = DELIVERY_TOKEN_TYPE }: { issuer: string; audience?: string; typ?: string }): Promise<JWTPayload | undefined> => {
-  if (!token) return undefined
-  try {
-    const { payload } = await jwtVerify(token, keys, { issuer, ...(audience ? { audience } : {}), typ, maxTokenAge: TOKEN_AGE, requiredClaims: ['jti', 'exp', 'aud'] })
-    return payload
-  } catch {
-    return undefined
-  }
-}
-
 /** What a service asks the keeper for: its policy, out of what it was deployed with. */
 export interface BundleRequest {
   /** The service's URL, as the keeper told it. */
@@ -176,7 +164,7 @@ export interface BundleRequest {
 
 /** Read a service's request, which has to come with the token the keeper sent it. Undefined where it does not. */
 export const readBundleRequest = async (request: Request, keeper: { issuer: string; keys: JWK[] }): Promise<BundleRequest | undefined> => {
-  const payload = await verifyToken(bearerOf(request), createLocalJWKSet({ keys: keeper.keys }), { issuer: keeper.issuer })
+  const payload = await verifyToken(bearerOf(request), createLocalJWKSet({ keys: keeper.keys }), { issuer: keeper.issuer, typ: DELIVERY_TOKEN_TYPE })
   if (typeof payload?.aud !== 'string') return undefined
   const service = payload.aud
   const form = await atMost(request, MAX_BYTES).formData()
@@ -215,20 +203,6 @@ export interface Receiving {
 
 const failure = (code: number, reason: string, message: string) =>
   Response.json({ apiVersion: 'v1', kind: 'Status', metadata: {}, status: 'Failure', code, reason, message }, { status: code, headers: { 'Cache-Control': 'no-store' } })
-
-const published = new WeakMap<typeof fetch, Map<string, JWTVerifyGetKey>>()
-/** The keys somebody publishes, read again every minute: one that leaked is done away with, and is no use to anybody soon after. */
-const publishedBy = (issuer: string, fetcher: typeof fetch = fetch): JWTVerifyGetKey => {
-  const known = published.get(fetcher) ?? new Map<string, JWTVerifyGetKey>()
-  published.set(fetcher, known)
-  let keys = known.get(issuer)
-  if (!keys) {
-    if (known.size > 200) known.clear()
-    keys = createRemoteJWKSet(new URL(`${issuer}${KEYS_PATH}`), { cacheMaxAge: KEYS_KEPT_MS, [customFetch]: async (url, init) => atMost(await fetcher(url, init), MAX_SAID) })
-    known.set(issuer, keys)
-  }
-  return keys
-}
 
 /** The revision this deployment was built with. It is read once: another is another process. */
 const revisions = new WeakMap<Uint8Array, string>()
@@ -284,15 +258,6 @@ export interface Told {
   adoptedAt: Date
 }
 
-/** Who a request says it is from, before that is known: to know which of several to check it against. */
-export const claimedIssuer = (request: Request): string | undefined => {
-  try {
-    return decodeJwt(bearerOf(request) ?? '').iss
-  } catch {
-    return undefined
-  }
-}
-
 /*
  * One service asking another for something by itself, with the keys it signs
  * in to the id service with, which each publishes at `KEYS_PATH` already.
@@ -321,11 +286,11 @@ export const whoAsks = async (request: Request, { audience, among, keys, fetch: 
 /** Take a delivery: see that it is the keeper's, for this service, and as it was sent; and answer with what `take` says became of it. What it throws, the keeper tries again after. */
 export const takeDelivery = async (
   request: Request,
-  { issuer, audience, keys, typ }: { issuer: string; audience: string; keys?: JWTVerifyGetKey; /** What it takes deliveries of: the policy, unless it says. */ typ?: Announcement['typ'] },
+  { issuer, audience, keys, typ = DELIVERY_TOKEN_TYPE }: { issuer: string; audience: string; keys?: JWTVerifyGetKey; /** What it takes deliveries of: the policy, unless it says. */ typ?: Announcement['typ'] },
   take: (told: Told) => Promise<Answer>
 ): Promise<Response> => {
   const token = bearerOf(request)
-  const payload = await verifyToken(token, keys ?? publishedBy(issuer), { issuer, audience, ...(typ ? { typ } : {}) })
+  const payload = await verifyToken(token, keys ?? publishedBy(issuer), { issuer, audience, typ })
   if (!token || !payload) return failure(401, 'Unauthorized', `A token is required that ${issuer} signed for ${audience}, in the last few minutes.`)
   const body = (await atMost(request, MAX_SAID).json().catch(() => undefined)) as PolicyDelivery | undefined
   const asked = body?.request
@@ -378,7 +343,13 @@ const ASK_AGAIN_MS = 60 * 60 * 1000
 /**
  * The policy in force for a site, from what a service was given: to run as it
  * runs the one it was deployed with. Undefined where that one is in force, or
- * nothing has come for it yet; the keeper is then asked, and nobody waits.
+ * nothing has ever come; the keeper is then asked, and nobody waits.
+ *
+ * A service deployed again with another policy goes by what it was last given
+ * for the one before, until the keeper has answered for this one: the
+ * organization's documents are still in force, and what it was deployed with
+ * may say nothing of them. Where it has no keeper any more, there is nobody to
+ * wait for.
  */
 export const deliveredPolicies = ({ store, deployed = deployedBundle, fetch: fetcher }: Pick<Receiving, 'store' | 'deployed' | 'fetch'>) => {
   const read = new Map<string, { at: number; revision: string; source: PolicySource | undefined }>()
@@ -414,17 +385,18 @@ export const deliveredPolicies = ({ store, deployed = deployedBundle, fetch: fet
       const known = read.get(tenant)
       if (known && Date.now() - known.at < LOOK_AGAIN_MS) return known.source
       ask(tenant, site)
-      const latest = await store.peek(tenant, base)
+      const here = await store.peek(tenant, base)
+      const latest = here ? { ...here, base } : site.issuer ? await store.last(tenant) : undefined
       if (!latest) return undefined
       if (known?.revision === latest.revision) {
         known.at = Date.now()
         return known.source
       }
-      const found = await store.find(tenant, base)
+      const found = await store.find(tenant, latest.base)
       const { minified, whole } = found ?? {}
       const source: PolicySource | undefined = minified && whole ? { engine: 'bundle', source: minified, whole: () => whole, allowUnsigned: true } : undefined
       if (read.size > 200) read.clear()
-      read.set(tenant, { at: Date.now(), revision: found?.revision ?? base, source })
+      read.set(tenant, { at: Date.now(), revision: found?.revision ?? latest.base, source })
       return source
     },
   }

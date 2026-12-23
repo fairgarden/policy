@@ -19,15 +19,15 @@ organization's files, in the same Rego package, fill them in.
 
 ## Extension points
 
-A service's rules decide from rules that are empty until an organization adds
-to them. The members service's `admit`:
+A service's rules can decide from rules that are empty until an organization
+adds to them. This is for a service that asks something the organization's
+documents have no [standard](#standards) for. An events service's `approve`,
+from `examples/bylaws`:
 
 ```rego
-package fairgarden.members
+package fairgarden.events
 
-admit := {"allow": count(unmet) == 0, "status": status, "reasons": unmet}
-
-default status := "active"
+approve := {"allow": count(unmet) == 0, "reasons": unmet}
 
 # Nothing, until an organization adds to it.
 unmet[requirement] := reason if {
@@ -37,21 +37,16 @@ unmet[requirement] := reason if {
 }
 ```
 
-and an organization's `policies/fairgarden/members/admission.rego`:
+and an organization's `policies/fairgarden/events/signoffs.rego`:
 
 ```rego
-package fairgarden.members
+package fairgarden.events
 
-# Article II §1: new members join on probation.
-status := "probationary"
-
-# Article II §3: referred by an active member.
-unmet["referral"] := "A member needs to refer you. Ask one for a referral link." if {
-	not input.referral.by.status == "active"
-}
+# Article V §2: an event is announced once two members have signed it off.
+unmet["signoffs"] := "Two members sign it off first." if count(input.signoffs) < 2
 ```
 
-Upgrading members replaces its file and leaves this one alone. Each service's
+Upgrading the service replaces its file and leaves this one alone. Each service's
 file lists its extension points at the top, and its docs say what its inputs
 hold.
 
@@ -61,11 +56,15 @@ by what they are about, where each layer adds its own keys. And a helper rule
 the organization names in a service's package can collide with one the
 service adds later: prefix yours, or keep them in a package of your own.
 
+A build refuses rules added to a package that no service there ships and
+nothing asks: they would decide nothing. The id and members services have no
+such package. They ask the documents.
+
 ## Settings
 
 `data.json` files are settings the rules read, at the path of their
-directory: `policies/fairgarden/members/settings/data.json` is
-`data.fairgarden.members.settings`. Keep them in a folder named `settings`:
+directory: `policies/fairgarden/events/settings/data.json` is
+`data.fairgarden.events.settings`. Keep them in a folder named `settings`:
 Regal reads only Rego, and the configuration a distribution starts with lets
 the rules refer to anything under one.
 Settings from every layer are merged, the organization's winning — so a
@@ -124,6 +123,10 @@ one it answers in its decision's METADATA, and nowhere else:
 #   binds_followers: true
 decision := {"allow": allow, "reasons": reasons, "missing": missing}
 ```
+
+It says its `kind` too, one of the three below, or the build refuses it. A
+`permission` whose rule has no value is a no: unsaid, it would be taken for a
+policy that says nothing, and the service's own rule would answer.
 
 The build writes each standard's package from what says so, in every layer.
 With one answer, the standard answers as that policy does.

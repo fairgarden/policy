@@ -55,6 +55,7 @@ const inMemory = (): DeliveryStore & { rows: Map<string, DeliveredPolicy> } => {
     rows,
     find: async (tenant, base) => rows.get(at(tenant, base)),
     peek: async (tenant, base) => rows.get(at(tenant, base)),
+    last: async (tenant) => [...rows.values()].filter((row) => row.tenant === tenant).sort((a, b) => b.adoptedAt.getTime() - a.adoptedAt.getTime())[0],
     keep: async (delivered) => {
       const there = rows.get(at(delivered.tenant, delivered.base))
       if (!there || there.adoptedAt <= delivered.adoptedAt) rows.set(at(delivered.tenant, delivered.base), delivered)
@@ -207,17 +208,24 @@ describe.runIf(hasOpa)('delivering a policy', () => {
     expect([...store.rows.values()]).toMatchObject([{ version: 2 }])
   }, 30_000)
 
-  it('is for the deployment it was built on: another has its own, or what it came with', async () => {
+  it('goes by what it was last given after it is deployed again, until it has its own', async () => {
     Object.assign(inForce, { version: 2, rules: [RULE] })
     await announce()
+    const [{ minified }] = [...store.rows.values()]
     const next = buildBundle(undefined, { revision: 'next' })
     const policies = deliveredPolicies({ store, deployed: () => next, fetch: network() })
-    expect(await policies.sourceFor(settings())).toBeUndefined()
-    // And has asked whether there is one.
+    // The documents are still in force, and what it is deployed with now says nothing of them.
+    expect(await policies.sourceFor(settings())).toMatchObject({ engine: 'bundle', source: minified })
+    // And has asked whether there is one of its own.
     await vi.waitFor(() => expect(asked.at(-1)).toBe('/procedures/api/v1alpha1/policydeliveries'))
     await announce({ deployed: () => next })
-    expect(await policies.sourceFor(settings())).toMatchObject({ engine: 'bundle' })
     expect(store.rows.size).toBe(2)
+    const its = [...store.rows.values()].find((row) => row.base !== base)
+    expect(await deliveredPolicies({ store, deployed: () => next, fetch: network() }).sourceFor(settings())).toMatchObject({ source: its?.minified })
+    // Not for another site, nor where no keeper is left to wait for.
+    const elsewhere = deliveredPolicies({ store, deployed: () => buildBundle(undefined, { revision: 'third' }), fetch: network() })
+    expect(await elsewhere.sourceFor(settings({ tenant: 'other.example' }))).toBeUndefined()
+    expect(await elsewhere.sourceFor(settings({ issuer: undefined }))).toBeUndefined()
   }, 30_000)
 
   it('takes nothing that the keeper did not sign, for this service, just now', async () => {

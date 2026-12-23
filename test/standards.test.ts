@@ -133,7 +133,7 @@ describe.skipIf(!hasOpa)('standards, as the layers answer them', () => {
     assemble(findLayers('trust/policies', [], root), into)
     const written = readFileSync(path.join(into, 'standards/org/fairgarden/finances/policies/budget.rego'), 'utf8')
     expect(written).toContain('import data.handbook.trust.policies.budget as answer_1')
-    expect(written).toMatch(/\ndecision := answer if answer := answer_1\.decision with input as told\n/)
+    expect(written).toMatch(/\ndecision := answer if \{\n\tanswer := answer_1\.decision with input as told\n\} else := \{"allow": false, /)
     expect(evaluate(into, 'data.org.fairgarden.finances.policies.budget.decision', { facts: { balanced: true } })).toEqual({ allow: true, reasons: {}, missing: [] })
     // The roots say whose the standards are, beside the organization's own.
     expect(JSON.parse(readFileSync(path.join(into, '.manifest'), 'utf8')).roots).toEqual([
@@ -208,6 +208,25 @@ describe.skipIf(!hasOpa)('standards, as the layers answer them', () => {
     expect(() => assemble(findLayers('garden/policies', [], other, ['trust/policies']), mkdtempSync(path.join(tmpdir(), 'fg-policy-linked-')))).toThrow(
       /org\.fairgarden\.finances\.policies\.budget is written by a layer/
     )
+  })
+
+  it('are each of a kind, so that none is taken for nothing when it has no value', () => {
+    const root = tree({ 'policies/.manifest': '{}', 'policies/budget.rego': answering('handbook.club.budget', 'permission', BUDGET, '{"allow": true}').replace('#   kind: permission\n', '') })
+    expect(() => assemble(findLayers('policies', [], root), mkdtempSync(path.join(tmpdir(), 'fg-policy-kind-')))).toThrow(
+      /policies\/budget\.rego: handbook\.club\.budget\.decision answers finances\.fairgarden\.org\/policies\/budget, and does not say what kind/
+    )
+  })
+
+  it('are the way to say what a service asks the documents: rules added to one that has none are refused', () => {
+    const added = 'package fairgarden.members\n\nimport rego.v1\n\nunmet["referral"] := "Somebody has to refer you." if not input.referral\n'
+    const laid = (files: Record<string, string>, bases: string[] = []) =>
+      assemble(findLayers('policies', bases, tree({ 'policies/.manifest': '{}', 'policies/fairgarden/members/admission.rego': added, ...files })), mkdtempSync(path.join(tmpdir(), 'fg-policy-asked-')))
+    expect(() => laid({})).toThrow(/policies\/fairgarden\/members\/admission\.rego adds to fairgarden\.members, and no service here/)
+    const asking = 'package fairgarden.members\n\n# METADATA\n# entrypoint: true\nadmit := {"allow": count(unmet) == 0}\n'
+    // Where the service ships them, or the organization asks them itself, or uses them in another.
+    expect(() => laid({ 'app/policies/members.rego': asking }, ['app/policies'])).not.toThrow()
+    expect(() => laid({ 'policies/admit.rego': asking })).not.toThrow()
+    expect(() => laid({ 'policies/mine.rego': 'package mine\n\nleft := data.fairgarden.members.unmet\n' })).not.toThrow()
   })
 
   it('refuse it whichever way the package is written, and a rule that reaches into it from above', () => {

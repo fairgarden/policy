@@ -10,11 +10,11 @@ puts them in one policy the organization owns.
 ## Who writes what
 
 - **Each service** names the decisions it makes and asks them at the right
-  moment, with the evidence it holds: the members service asks `admit` when
-  someone wants to join, with what the id service vouches for about them and
-  who referred them. It ships [built-in rules](/overview/decisions), and the
-  same rules in Rego with places for an organization to add its own.
-- **The organization** writes its rules on top: its bylaws, its privacy
+  moment, with the evidence it holds: the members service asks who may join
+  when someone wants to, with who referred them and what has been confirmed of
+  them. It ships [built-in rules](/overview/decisions) for where the
+  organization's documents say nothing.
+- **The organization** writes the rules: its bylaws, its privacy
   policy. They live in the distribution's `policies/`, beside `apps/` and
   `packages/`, and change the way the rest of the repository does — by pull
   request, reviewed by the people responsible.

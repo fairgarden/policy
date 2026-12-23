@@ -1,26 +1,26 @@
 # Rego
 
-Each decision is a rule of the same name in the service's Rego package:
-`fairgarden/members/admit` is the rule `admit` in `package fairgarden.members`.
+Each decision that is a service's own is a rule of the same name in its Rego
+package: `fairgarden/events/approve` is the rule `approve` in
+`package fairgarden.events`. One asked of the organization's documents is the
+decision of whichever policy answers its [standard](/overview/layers#standards).
 
 A service's `policies/` holds its package, and marks each decision with
 `entrypoint: true`:
 
 ```rego
 # METADATA
-# title: Your membership
-# description: Who may join, and what other services learn about your membership.
-package fairgarden.members
+# title: Events
+# description: What an event needs before it is announced.
+package fairgarden.events
 
 import rego.v1
 
 # METADATA
-# title: Who may join
-# description: >-
-#   Anyone who signs in may join, unless the organization's rules say they
-#   must do something first; then you are told what.
+# title: Which events are announced
+# description: An event is announced once nothing the organization requires is missing.
 # entrypoint: true
-admit := {"allow": count(unmet) == 0, "status": status, "reasons": unmet}
+approve := {"allow": count(unmet) == 0, "reasons": unmet}
 ```
 
 The `title` and `description` of the package and of each decision are what
@@ -29,16 +29,23 @@ members read on the policy page, so write them for members. Rules without
 
 ## Where the organization's go
 
-In the distribution's `policies/`, in the service's package, adding to its
-[extension points](/overview/layers#extension-points):
+In the distribution's `policies/`: its documents, as procedure writes them, and
+what it adds to a service's [extension points](/overview/layers#extension-points),
+in that service's package:
 
 ```
 policies/
   .manifest
+  bylaws/
+    membership/
+      who-may-join/
+        page.md
+        joining.rego
+        joining_test.rego
   fairgarden/
-    members/
-      admission.rego
-      admission_test.rego
+    events/
+      signoffs.rego
+      signoffs_test.rego
       settings/data.json
 ```
 

@@ -3,8 +3,9 @@ import path from 'node:path'
 import { dataOf, isPagePath, isSourcePath, PAGE, pageAt, pagePath, regoPath, type Annotations, type Bundle, type Manifest } from './bundle.ts'
 import { ADOPTED_KEY, COMMIT_KEY, LAYERS_KEY, type Layer } from './layers.ts'
 import { isUnder, MINIFIED_KEY, minifiedIn, type Minified } from './minify.ts'
-import { packageNamed, PACKAGE_LINE, segmentsOf } from './packages.ts'
+import { atOf, packageNamed, PACKAGE_LINE, segmentsOf } from './packages.ts'
 import { isTenancy, tenantsOf } from './standards.ts'
+import { readPage, relink, unnamed } from './page.ts'
 import { tar, untar } from './tar.ts'
 
 /**
@@ -75,7 +76,13 @@ export interface DisclosedPackage {
    * to the page they are on: `file://./page.md`. They are what is binding, and
    * the Rego is how a program reads them. `readPage` tells them from the rest.
    */
-  page?: { path: string; public?: true; text: string }
+  page?: {
+    path: string
+    public?: true
+    /** The title of the chapter it is in, of the policies and procedures. */
+    chapter?: string
+    text: string
+  }
 }
 
 interface Annotated {
@@ -93,7 +100,7 @@ const SHOWN_BY = 'shown_by'
  */
 const saysWithheld = (annotations: Annotations) => customOf(annotations)[WITHHELD] === true
 
-const customOf = (annotations: Annotations): Record<string, unknown> => (isObject(annotations.custom) ? annotations.custom : {})
+export const customOf = (annotations: Annotations): Record<string, unknown> => (isObject(annotations.custom) ? annotations.custom : {})
 
 /** The names in a list of METADATA's, or the one that is there. */
 const namesOf = (value: unknown): string[] => (Array.isArray(value) ? value : [value]).filter((name) => typeof name === 'string')
@@ -160,6 +167,16 @@ const pageLinked = (file: string, blocks: readonly Annotated[]): string | undefi
   return undefined
 }
 
+/** The title of the chapter a page is in, or is, from the page above it that has it as its heading. */
+const chapterOf = (page: string, textOf: (page: string) => string | undefined): string | undefined => {
+  for (let folder = path.posix.dirname(page); folder !== '.' && folder !== '/'; folder = path.posix.dirname(folder)) {
+    const { title = '' } = readPage(textOf(path.posix.join(folder, PAGE)) ?? '')
+    const [, chapter] = /^Chapter \d+: *(.+)$/.exec(title) ?? []
+    if (chapter) return chapter
+  }
+  return undefined
+}
+
 /** Whose each file of a bundle is, and whether anybody can read it where that is kept: in a public repository, as the build had it. */
 const placesIn = ({ metadata }: Manifest) => {
   const { [LAYERS_KEY]: listed, [ADOPTED_KEY]: adopted } = metadata ?? {}
@@ -191,6 +208,11 @@ export const disclose = (bundle: Pick<Bundle, 'revision' | 'manifest' | 'files' 
   const minified = minifiedIn(bundle.manifest)
   const { layers, layerOf, isPublic } = placesIn(bundle.manifest)
 
+  const pageText = (page: string) => {
+    const words = bundle.files.get(pagePath(page))
+    return words && Buffer.from(words).toString('utf8')
+  }
+
   // The Rego as written, when the bundle keeps it; compiled rules are missing from the rest.
   const files = [...bundle.files].sort(([a], [b]) => a.localeCompare(b))
   const written = files.some(([name]) => isSourcePath(name))
@@ -208,8 +230,10 @@ export const disclose = (bundle: Pick<Bundle, 'revision' | 'manifest' | 'files' 
     const layer = layerOf(file)
     disclosed.sources.push({ path: file, ...(layer ? { layer: layer.path } : {}), ...(isPublic(file) ? { public: true as const } : {}), text: source })
     const page = pageLinked(file, metadataBlocks(source))
-    const words = page === undefined ? undefined : bundle.files.get(pagePath(page))
-    if (page !== undefined && words && !disclosed.page) disclosed.page = { path: page, ...(isPublic(page) ? { public: true as const } : {}), text: Buffer.from(words).toString('utf8') }
+    const words = page === undefined ? undefined : pageText(page)
+    if (page === undefined || words === undefined || disclosed.page) continue
+    const chapter = chapterOf(page, pageText)
+    disclosed.page = { path: page, ...(isPublic(page) ? { public: true as const } : {}), ...(chapter ? { chapter } : {}), text: words }
   }
   for (const disclosed of packages.values()) Object.assign(disclosed, saidOfPackage(disclosed.sources.flatMap((source) => metadataBlocks(source.text))))
 
@@ -243,9 +267,6 @@ const readsIn = (source: string): string[] =>
   [...source.matchAll(/"(?:[^"\\\n]|\\.)*"|`[^`]*`|#[^\n]*|(?<![\w.])data\b((?:\.[A-Za-z_]\w*|\["(?:[^"\\\n]|\\.)*"\])*)/g)].flatMap(([, at]) => (at === undefined ? [] : [segmentsOf(at.replace(/^\./, '')).join('/')]))
 
 const meets = (one: string, other: string) => one === '' || isUnder(one, other) || isUnder(other, one)
-
-/** Where a package is in the data: "handbook/11th.garden/policies/dues", which its name alone, with its dots, cannot say. */
-const atOf = ({ name, sources }: DisclosedPackage): string => segmentsOf(PACKAGE_LINE.exec(sources[0]?.text ?? '')?.[1] ?? name).join('/')
 
 /** What the decisions in these packages go by: the packages, whatever those read, and so on; and which parts of the data that is. */
 const goneByIn = (packages: readonly DisclosedPackage[], first: readonly DisclosedPackage[], roots: readonly string[]) => {
@@ -294,7 +315,7 @@ export interface ForWhom {
 }
 
 /** The packages that answer these standards, as the build found: a parent's only where it binds those who follow it. */
-const answering = (packages: readonly DisclosedPackage[], standards: readonly string[]): Set<string> => {
+export const answering = (packages: readonly DisclosedPackage[], standards: readonly string[]): Set<string> => {
   const asked = (name: string) => standards.some((standard) => name === standard || (standard.endsWith('/') && name.startsWith(standard)))
   return new Set(
     packages.flatMap(({ sources }) =>
@@ -309,6 +330,15 @@ const answering = (packages: readonly DisclosedPackage[], standards: readonly st
       })
     )
   )
+}
+
+/** Whether a package is one tenant's, where the bundle has several's: its own documents, or what every tenant shares. */
+export const isTheirs = ({ organization: { tenants } }: Disclosure, tenant: string | undefined) => {
+  const tenancy = isTenancy(tenants) ? tenants : undefined
+  return (one: DisclosedPackage): boolean => {
+    const whose = tenant === undefined ? undefined : tenantsOf(tenancy, packageNamed(atOf(one).split('/')))
+    return !whose || whose.includes(tenant!)
+  }
 }
 
 /** What says who holds an office, or sits on a committee, kept beside the page that has them: it has no words there of its own. */
@@ -332,16 +362,12 @@ const isLink = ({ ref }: RelatedResource) => /^https?:\/\//i.test(ref)
  * the service's to show, and is not here at all.
  *
  * The page a policy is read from is shown with it, where there is nothing on
- * it that would not be: a page has the words of every policy beside it.
+ * it that would not be: a page has the words of every policy beside it. What
+ * it links to that is not shown is not named on it.
  */
 export const forAnyone = (disclosure: Disclosure, only: readonly string[], { standards = [], tenant, latest }: ForWhom = {}): Disclosure => {
-  const { source, tenants, ...organization } = disclosure.organization
-  const tenancy = isTenancy(tenants) ? tenants : undefined
-  const isTheirs = (one: DisclosedPackage) => {
-    const whose = tenant === undefined ? undefined : tenantsOf(tenancy, packageNamed(atOf(one).split('/')))
-    return !whose || whose.includes(tenant!)
-  }
-  const there = disclosure.packages.filter(isTheirs)
+  const { source, tenants: _tenants, ...organization } = disclosure.organization
+  const there = disclosure.packages.filter(isTheirs(disclosure, tenant))
   const answers = answering(there, standards)
   const isOwn = (at: string) => only.some((root) => isUnder(at, root))
   const own = new Set(there.filter((one) => isOwn(atOf(one))))
@@ -366,6 +392,13 @@ export const forAnyone = (disclosure: Disclosure, only: readonly string[], { sta
     const beside = disclosure.packages.filter((one) => one.page?.path === at || one.sources.some((source) => path.posix.dirname(source.path) === path.posix.dirname(at) && (isWithheld(one) || !isRecord(source.path))))
     return (whole || open === true) && beside.every((one) => !isWithheld(one) && (own.has(one) || about.has(one) || (open === true && one.sources.every((source) => source.public))))
   }
+  /** What a page says, without what another that it links to is called, where that is not for whoever is reading. */
+  const saidOn = (page: NonNullable<DisclosedPackage['page']>) => ({
+    ...page,
+    text: relink(page.path, page.text, ({ at, said, link }) =>
+      disclosure.packages.some((one) => one.page?.path === at && (isWithheld(one) || !(own.has(one) || about.has(one) || one.page.public))) ? unnamed(said) : link
+    ),
+  })
   let withheld = 0
   const packages = all.flatMap((one): DisclosedPackage[] => {
     const whole = own.has(one) || about.has(one)
@@ -375,7 +408,7 @@ export const forAnyone = (disclosure: Disclosure, only: readonly string[], { sta
     const said = about.has(one) ? { about: true as const } : {}
     if (sources.length === one.sources.length) {
       const { page, ...rest } = one
-      return [linked({ ...rest, ...said, ...(page && isPageShown(page, whole) ? { page } : {}) })]
+      return [linked({ ...rest, ...said, ...(page && isPageShown(page, whole) ? { page: saidOn(page) } : {}) })]
     }
     // What a file that is left out says of the package, or of a decision, is left out with it.
     const blocks = sources.flatMap((source) => metadataBlocks(source.text))
