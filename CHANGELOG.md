@@ -1,5 +1,7 @@
 # Changelog
 
+## 0.1.0-alpha.7
+
 ## 0.1.0-alpha.6
 
 - A service can ask an organization's own policies, in place of rules it ships: `createPolicy()` takes the `standards` its decisions are, and answers by its built-in rule where the documents say nothing. `package` is optional. `asksIn()` gives what a policy has to be told, for somebody to say what the service cannot know. A permission whose rule has no answer is no, and an OPA server that has not loaded its policy is asked again later ([#22](https://github.com/fairgarden/policy/pull/22))
