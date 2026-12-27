@@ -29,18 +29,20 @@ export const verifyToken = async (token: string | undefined, keys: JWTVerifyGetK
 }
 
 const published = new WeakMap<typeof fetch, Map<string, JWTVerifyGetKey>>()
-/** The keys somebody publishes, read again every minute: one that leaked is done away with, and is no use to anybody soon after. */
-export const publishedBy = (issuer: string, fetcher: typeof fetch = fetch): JWTVerifyGetKey => {
+/** The keys published at a URL, read again every minute: one that leaked is done away with, and is no use to anybody soon after. */
+export const keysAt = (url: string, fetcher: typeof fetch = fetch): JWTVerifyGetKey => {
   const known = published.get(fetcher) ?? new Map<string, JWTVerifyGetKey>()
   published.set(fetcher, known)
-  let keys = known.get(issuer)
+  let keys = known.get(url)
   if (!keys) {
     if (known.size > 200) known.clear()
-    keys = createRemoteJWKSet(new URL(`${issuer}${KEYS_PATH}`), { cacheMaxAge: KEYS_KEPT_MS, [customFetch]: async (url, init) => atMost(await fetcher(url, init), MOST_KEYS) })
-    known.set(issuer, keys)
+    keys = createRemoteJWKSet(new URL(url), { cacheMaxAge: KEYS_KEPT_MS, [customFetch]: async (asked, init) => atMost(await fetcher(asked, init), MOST_KEYS) })
+    known.set(url, keys)
   }
   return keys
 }
+/** Those a service signs in to the id service with. */
+export const publishedBy = (issuer: string, fetcher?: typeof fetch): JWTVerifyGetKey => keysAt(`${issuer}${KEYS_PATH}`, fetcher)
 
 /** Who a request says it is from, before that is known: to know which of several to check it against. */
 export const claimedIssuer = (request: Request): string | undefined => {
