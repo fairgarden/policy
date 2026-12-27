@@ -2,6 +2,9 @@
 
 ## 0.1.0-alpha.7
 
+- The id service can tell a service more, at once: that every session somebody began before a moment is over, that one sign-in is and no other, or what somebody lets that service know now. `@fairgarden/policy/signals` has `sendEvent()` for it, with CAEP's `session-revoked` and `token-claims-change`, and `receiveEvent()` takes them with `id`. `newerClaims()` says which claims to take, of an event and of a sign-in alike. Any other service can still say only that somebody has to sign in again ([#24](https://github.com/fairgarden/policy/pull/24))
+- `receiveEvent()` refuses what it took before: an event with a `sub` or an `exp`; one whose subject or `jti` is not 1 to 255 printable ASCII characters; one with no `event_timestamp`, or one that is not a number of seconds or is over a minute ahead; one with no `events`; and `session-revoked` beside `token-claims-change`. `revokeSessions()` never sent any of these. A clock may now be a minute ahead. Where the keys to check an event with cannot be had, that is logged and answered 503, and no longer as a bad signature ([#24](https://github.com/fairgarden/policy/pull/24))
+
 ## 0.1.0-alpha.6
 
 - A service can ask an organization's own policies, in place of rules it ships: `createPolicy()` takes the `standards` its decisions are, and answers by its built-in rule where the documents say nothing. `package` is optional. `asksIn()` gives what a policy has to be told, for somebody to say what the service cannot know. A permission whose rule has no answer is no, and an OPA server that has not loaded its policy is asked again later ([#22](https://github.com/fairgarden/policy/pull/22))

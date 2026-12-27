@@ -17,7 +17,7 @@ import {
 import { decisionLogTable, drizzleLogger, revisionTable, drizzleRevisions, toEntry, newestFirst } from '@fairgarden/policy/drizzle'
 import { receivePolicy, deliveredPolicies, announcePolicy } from '@fairgarden/policy/delivery'
 import { draftsOf, sendDraft, readDraftRequest } from '@fairgarden/policy/drafting'
-import { revokeSessions, receiveEvent } from '@fairgarden/policy/signals'
+import { revokeSessions, sendEvent, receiveEvent, newerClaims } from '@fairgarden/policy/signals'
 import { buildBundle, rebuild, testLayers, findLayers, findOpa } from '@fairgarden/policy/build'
 ```
 
@@ -181,21 +181,186 @@ For the keeper:
   what it says; undefined where it is not from one of those services, or not as it
   was signed.
 
-## Signing in again
+## Signals
 
 From `@fairgarden/policy/signals`: a service knows what somebody is to the
-organization from when they signed in there. Where that changes, the service that
-keeps it says so at once, and they sign in again. It is CAEP's `session-revoked`
-event of the OpenID Shared Signals Framework, pushed from one service of a site to
-another (RFC 8935), and says nothing of what changed.
+organization, and what they let it know, from when they signed in there. Where
+that changes, or they sign out, it is told at once: by CAEP's `session-revoked`
+and `token-claims-change` events of the OpenID Shared Signals Framework, each
+signed, and pushed to `/api/v1alpha1/securityevents` under its URL (RFC 8935).
 
-- `revokeSessions({ issuer, key, to }, { issuer, sub }, reason?)` — the first says
-  who tells whom, as for a draft; the second is the site's id service and whom it
-  is about. Throws where it is not taken.
-- `receiveEvent(request, { audience, subjects, among, revoke })` — answers it.
-  `subjects` is the id service's issuer, `among` the services listened to, and
-  `revoke(sub)` ends the sessions somebody has. An event of another kind is taken,
-  and nothing comes of it.
+There is no stream to set up, and none is published: no
+`/.well-known/ssf-configuration`, and nothing to ask for one with. The services of
+a site know each other already. A stream API would be the next thing, for the
+services of others.
+
+| Who | may say |
+| --- | --- |
+| any service of the site | that somebody has to sign in again, since what they are to the organization has changed |
+| its id service | that every session somebody began before a moment is over; that one sign-in is, and no other; and what somebody lets that service know now |
+
+A service that says what is not its to say is refused, and so is an event from
+another site, about somebody of another site, or signed more than five minutes ago.
+One of a kind that is not known here is taken, and nothing comes of it.
+
+Two things are the site's own. CAEP has `token-claims-change` about one token, and
+here it is about a person, whatever tokens the service was given. And null for a
+claim, where it is not shared any more, is in no specification.
+
+### Which is the newer
+
+An event may come twice, late, or after a newer one, and somebody may sign in while
+it is on its way. So the moment of an event is compared with the `iat` of an ID
+token. For that to say which of them knows better, the id service has both from its
+database's clock:
+
+- `iat` is from before anything the token says was read, and not only the account: what
+  somebody allows is in the grant, and whether they are signed in is in the code and
+  the session. So it is the moment of the first statement of the request for the token,
+  the one that finds the code, by `statement_timestamp()` and rounded down to the second.
+  It is not when the token is signed, nor the `clock_timestamp()` of a statement that
+  reads, which can be from after it has read.
+- `at` is from after the last change that the event is about was committed, and so not
+  from its transaction; and no later than the event is first sent. It is the same each
+  time it is sent again, and is taken anew, with another `jti`, where one more change is
+  merged into it. What each claim is now is read after that.
+- That every session is over can have an `at` from inside its transaction, by
+  `clock_timestamp()`, where that transaction holds what every token has to wait for before
+  it is made, such as the account. Nobody has begun a session meanwhile then, and whoever
+  signs in right after it isn't ended with the rest.
+- Once an event is taken, only what still has the `jti` that was sent has been said. A
+  change that was merged into it meanwhile is yet to be sent.
+- What ends sessions also ends the codes that were not exchanged yet, and refresh and
+  access tokens, so that no token is made from before.
+
+And whoever takes them:
+
+- reads and writes in one transaction that holds the person's row, or a lock for them
+  where there is no row yet;
+- keeps the later moment: an older event that sessions are over never moves it back;
+- keeps both endings for as long as a session can last, and begins none that is over
+  already;
+- puts what an ID token says to the same test as an event, claim by claim.
+
+So somebody who signs in again after their sessions ended, and before the `at` of the
+event, may have to once more; and since an `iat` is a whole second, so may whoever does
+in that second.
+
+### Telling
+
+With `{ issuer, key, to }`: who says so, the key it signs with, and the URL of whom it
+tells.
+
+- `revokeSessions(signalling, { issuer, sub }, reason?)` — for any service. The second
+  is the site's id service and whom it is about, and `reason` a few general words for
+  whoever runs the other. Throws where it is not taken.
+- `sendEvent(signalling, event)` — for the id service, which gives no reason. An event
+  has the `sub` it is about, `at`, and a `jti`. Its `kind` is `sessions-ended`;
+  `sign-in-ended`, with the `sid` of the ID token that service was given; or
+  `claims-changed`, with `claims`. Throws where it is not taken, with nothing in the
+  error of what it says. Anything but a 202 is worth trying again, a 400 as well.
+
+A claim is a string, a number, a boolean, or null. An address is none of these in
+OpenID Connect, so an event only ever says null of one, where it is taken back. A
+service hears that one has changed at the next sign-in. Whether it is verified is said
+like anything else.
+
+### Being told
+
+- `receiveEvent(request, { audience, subjects, among, revoke, id })` — answers an
+  event. `audience` is the service's own URL, and `subjects` the id service's issuer.
+  `among` has the other services listened to, and `revoke(sub)` ends the sessions
+  somebody began before it came, each dated from before its code was exchanged. `id` is
+  for listening to the id service; a service may have only that, or only the two before
+  it. Where one of these throws, the event is not taken. Where the keys to check it with
+  cannot be had, that is logged, and answered 503.
+- `newerClaims(told, at, known)` — which claims to take of those somebody told: the
+  ones that nothing as new is known of. `at` is the event's, or the `iat` of an ID
+  token, and `known(claim)` when this service was last told of one. A sign-in tells of
+  the claims it asked for, of an id service that has them, and of those as null where
+  they are not in the token. Any other is not told of at all, and stays as it is: a
+  request for one thing empties nothing else, nor does an id service of a release that
+  does not know a claim yet.
+
+What `id` has, all of it needed:
+
+- `jwks` — where the id service publishes its keys: its `jwks_uri`.
+- `endSessions({ sub, before })` — every session is over whose ID token has an `iat`
+  before that.
+- `endSignIn({ sub, sid })` — every session is over whose ID token has that `sid`, and no
+  other of theirs.
+- `changeClaims({ sub, at, newerThan })` — `newerThan(known)` is `newerClaims` of what the
+  event says. A claim that is not in it stays as it is, and null is to be taken too.
+
+A service that does all of this, whatever it keeps people in:
+
+```ts
+import { newerClaims, receiveEvent, type ClaimValue, type NewerClaims } from '@fairgarden/policy/signals'
+
+export interface Person {
+  /** Every session by an ID token from before then is over. */
+  endedBefore?: Date
+  /** And by one with any of these, each kept for as long as a session can last. */
+  endedSignIns: Set<string>
+  /** What they let this service know, and when it was last told of each. */
+  claims: NewerClaims
+  told: Map<string, Date>
+}
+
+/** One transaction that holds somebody: it reads once it has them, and has written before it lets them go. */
+export type Holding = <Result>(sub: string, change: (person: Person) => Result) => Promise<Result>
+
+/** Somebody back from signing in, once their ID token is checked. */
+export interface SignIn {
+  sub: string
+  sid: string
+  iat: number
+  /** What the token has of the claims this service keeps. */
+  claims: Readonly<Record<string, ClaimValue | undefined>>
+  /** Which of those this sign-in asked for, as this service wrote it down when they left for it. */
+  asked: readonly string[]
+  /** Which the id service has at all: `claims_supported`, as it says of itself. */
+  supported: readonly string[]
+}
+
+/** Asked as a session begins, and of every request that goes by one. */
+export const isOver = ({ endedBefore, endedSignIns }: Person, { sid, iat }: Pick<SignIn, 'sid' | 'iat'>): boolean =>
+  endedSignIns.has(sid) || (endedBefore !== undefined && iat * 1000 < endedBefore.getTime())
+
+const keep = (person: Person, claims: NewerClaims, at: Date) => {
+  person.claims = { ...person.claims, ...claims }
+  for (const claim of Object.keys(claims)) person.told.set(claim, at)
+}
+
+/** `POST /api/v1alpha1/securityevents` */
+export const takeEvent = (request: Request, holding: Holding): Promise<Response> =>
+  receiveEvent(request, {
+    audience: 'https://club.example/members',
+    subjects: 'https://club.example/id',
+    id: {
+      jwks: 'https://club.example/id/jwks',
+      endSessions: ({ sub, before }) =>
+        holding(sub, (person) => {
+          if (!person.endedBefore || before > person.endedBefore) person.endedBefore = before
+        }),
+      endSignIn: ({ sub, sid }) => holding(sub, (person) => void person.endedSignIns.add(sid)),
+      changeClaims: ({ sub, at, newerThan }) => holding(sub, (person) => keep(person, newerThan((claim) => person.told.get(claim)), at)),
+    },
+  })
+
+/** Null only for what could have come, and did not. Nothing is said of any other. */
+const toldBy = ({ claims, asked, supported }: SignIn): Record<string, ClaimValue> =>
+  Object.fromEntries(asked.filter((claim) => supported.includes(claim)).map((claim) => [claim, claims[claim] ?? null]))
+
+/** False where it is over already: they sign in again. */
+export const beginSession = (signIn: SignIn, holding: Holding): Promise<boolean> =>
+  holding(signIn.sub, (person) => {
+    if (isOver(person, signIn)) return false
+    const at = new Date(signIn.iat * 1000)
+    keep(person, newerClaims(toldBy(signIn), at, (claim) => person.told.get(claim)), at)
+    return true
+  })
+```
 
 ## Loggers
 
