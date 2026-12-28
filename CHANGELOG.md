@@ -2,6 +2,8 @@
 
 ## 0.1.0-alpha.8
 
+- The examples in the docs, and `examples/bylaws`, are a community garden's ([#26](https://github.com/fairgarden/policy/pull/26))
+
 ## 0.1.0-alpha.7
 
 - The id service can tell a service more, at once: that every session somebody began before a moment is over, that one sign-in is and no other, or what somebody lets that service know now. `@fairgarden/policy/signals` has `sendEvent()` for it, with CAEP's `session-revoked` and `token-claims-change`, and `receiveEvent()` takes them with `id`. `newerClaims()` says which claims to take, of an event and of a sign-in alike. Any other service can still say only that somebody has to sign in again ([#24](https://github.com/fairgarden/policy/pull/24))

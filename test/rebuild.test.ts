@@ -8,7 +8,7 @@ import { minify } from '../src/minify.ts'
 import { tar, untar } from '../src/tar.ts'
 import { buildBundle, hasOpa } from './helpers/bundles.ts'
 
-const RULE = `package handbook.club.policies.quiet
+const RULE = `package handbook.garden.policies.quiet
 
 import rego.v1
 
@@ -100,7 +100,7 @@ describe.runIf(hasOpa)('building a policy again without its repository', () => {
     const again = await rebuild({ from: await sourcesOf(from), change: (sources) => new Map([...sources, [page, `${sources.get(page)}\nOr eleven, in June.\n`]]) })
     try {
       expect(again.revision).not.toBe(again.from)
-      const shown = disclose(await readBundle(await again.whole(), { allowUnsigned: true })).packages.find(({ name }) => name === 'handbook.club.policies.quiet')
+      const shown = disclose(await readBundle(await again.whole(), { allowUnsigned: true })).packages.find(({ name }) => name === 'handbook.garden.policies.quiet')
       expect(shown?.page).toEqual({ path: page, text: '# Quiet\n\nAfter ten.\n\nOr eleven, in June.\n' })
       expect([...untar(await again.minified()).keys()].filter((file) => file.endsWith('.md'))).toEqual([])
     } finally {
@@ -132,7 +132,7 @@ describe.runIf(hasOpa)('building a policy again without its repository', () => {
 
   it('says what opa says of Rego that does not compile, and leaves nothing behind', async () => {
     const before = scratches()
-    const again = await rebuild({ from: whole, change: (sources) => new Map([...sources, ['policies/broken.rego', 'package handbook.club.broken\n\nimport rego.v1\n\nx := nowhere\n']]) })
+    const again = await rebuild({ from: whole, change: (sources) => new Map([...sources, ['policies/broken.rego', 'package handbook.garden.broken\n\nimport rego.v1\n\nx := nowhere\n']]) })
     await expect(again.whole()).rejects.toThrow(/nowhere/)
     again.close()
     expect(scratches()).toBe(before)

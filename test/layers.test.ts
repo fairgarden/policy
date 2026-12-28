@@ -22,7 +22,7 @@ describe('layers', () => {
     'apps/id/policies/node_modules/dep/x.rego': 'package installed',
     'apps/events/policies/events.rego': 'package example.events',
     'apps/web/Readme.md': 'no policies here',
-    'policies/.manifest': '{"roots":["example"],"metadata":{"organization":"Example Club"}}',
+    'policies/.manifest': '{"roots":["example"],"metadata":{"organization":"Example Garden"}}',
     'policies/example/id/settings/data.json': '{"hours":10,"offices":{"treasurer":{"majority":0.66}}}',
     'policies/example/bylaws.rego': 'package example.id',
     'policies/example/bylaws_test.rego': 'package example.bylaws_test',
@@ -50,7 +50,7 @@ describe('layers', () => {
     expect(JSON.parse(readFileSync(path.join(into, '.manifest'), 'utf8'))).toEqual({
       roots: ['example'],
       metadata: {
-        organization: 'Example Club',
+        organization: 'Example Garden',
         layers: [
           { path: 'apps/events/policies', role: 'base' },
           { path: 'apps/id/policies', role: 'base', package: '@example/id', version: '1.2.0' },

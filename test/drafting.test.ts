@@ -4,8 +4,8 @@ import { describe, expect, it } from 'vitest'
 import { askingToken } from '../src/delivery.ts'
 import { DRAFTING_VERSION, DRAFTS_PATH, DraftRefusedError, draftsOf, readDraftRequest, sendDraft, type DraftRequest } from '../src/drafting.ts'
 
-const KEEPER = 'https://club.example/procedures'
-const SERVICE = 'https://club.example/members'
+const KEEPER = 'https://garden.example/procedures'
+const SERVICE = 'https://garden.example/members'
 const APPLICATION = 'membership.fairgarden.org/policies/application'
 
 const pair = () => {

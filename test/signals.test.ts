@@ -6,9 +6,9 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { announcePolicy, askingToken, DELIVERY_TOKEN_TYPE, takeDelivery, whoAsks } from '../src/delivery.ts'
 import { EVENT_CONTENT_TYPE, EVENT_TYPE, EVENTS_PATH, receiveEvent, revokeSessions, sendEvent, SESSION_REVOKED, TOKEN_CLAIMS_CHANGE, type SecurityEvent } from '../src/signals.ts'
 
-const MEMBERS = 'https://club.example/members'
-const PROCEDURE = 'https://club.example/procedures'
-const ID = 'https://club.example/id'
+const MEMBERS = 'https://garden.example/members'
+const PROCEDURE = 'https://garden.example/procedures'
+const ID = 'https://garden.example/id'
 
 const pair = () => {
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
@@ -377,7 +377,7 @@ describe('the service in the docs', () => {
   const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
   /** Somebody, kept as a database keeps them: a change is there once it is committed, after a while, and `holding` has one wait for another. */
-  const club = () => {
+  const garden = () => {
     let kept: Person = { endedSignIns: new Set(), claims: {}, told: new Map() }
     let last: Promise<unknown> = Promise.resolve()
     const holding = <Result>(_: string, change: (person: Person) => Result): Promise<Result> => {
@@ -406,7 +406,7 @@ describe('the service in the docs', () => {
   const shown = (email_shown: string | null) => ({ kind: 'claims-changed', claims: { email_shown } }) as const
 
   it('has a session stay over when an older ending comes after', async () => {
-    const { say, signIn, isSignedIn } = club()
+    const { say, signIn, isSignedIn } = garden()
     expect(await signIn(15)).toBe(true)
     await say(after(20), { kind: 'sessions-ended' })
     expect(isSignedIn(15)).toBe(false)
@@ -420,7 +420,7 @@ describe('the service in the docs', () => {
 
   it('goes by the later of two events that come at once, whichever is first', async () => {
     for (const turned of [false, true]) {
-      const { say, shows } = club()
+      const { say, shows } = garden()
       const both = [() => say(after(20.001), shown('ana@example.org')), () => say(after(20.002), shown(null))]
       await Promise.all((turned ? both.reverse() : both).map((one) => one()))
       expect(shows()).toEqual({ email_shown: null })
@@ -430,7 +430,7 @@ describe('the service in the docs', () => {
   it('takes nothing from an ID token that is older than an event, whichever comes first', async () => {
     // What was read for the token was taken back before it was signed. It is dated from before it was read.
     for (const turned of [false, true]) {
-      const { say, signIn, shows } = club()
+      const { say, signIn, shows } = garden()
       const both = [() => say(after(20.5), shown(null)), () => signIn(20, { nickname: 'Ana', email_shown: 'ana@example.org' })]
       for (const one of turned ? both.reverse() : both) await one()
       expect(shows()).toEqual({ nickname: 'Ana', email_shown: null })
@@ -445,7 +445,7 @@ describe('the service in the docs', () => {
   })
 
   it('has a sign-in empty nothing that it did not ask for', async () => {
-    const { say, signIn, shows } = club()
+    const { say, signIn, shows } = garden()
     await signIn(10, { nickname: 'Ana', email_shown: 'ana@example.org' })
     // Only what to show, and nothing of who they are: they take back their address, and are called what they were.
     await signIn(20, { asked: ['email_shown'] })
@@ -456,7 +456,7 @@ describe('the service in the docs', () => {
   })
 
   it('has an id service that does not know a claim yet empty nothing', async () => {
-    const { say, signIn, shows } = club()
+    const { say, signIn, shows } = garden()
     await signIn(10, { nickname: 'Ana', email_shown: 'ana@example.org' })
     await signIn(20, { supported: ['nickname'], nickname: 'Annie' })
     expect(shows()).toEqual({ nickname: 'Annie', email_shown: 'ana@example.org' })
@@ -465,7 +465,7 @@ describe('the service in the docs', () => {
   })
 
   it('begins no session that is over already', async () => {
-    const { say, signIn, isSignedIn, shows } = club()
+    const { say, signIn, isSignedIn, shows } = garden()
     await say(after(20), { kind: 'sign-in-ended', sid: 'laptop' })
     expect(await signIn(30, { nickname: 'Ana' })).toBe(false)
     expect(await signIn(30, { sid: 'phone' })).toBe(true)

@@ -262,7 +262,7 @@ export const disclose = (bundle: Pick<Bundle, 'revision' | 'manifest' | 'files' 
   }
 }
 
-/** Every part of the data a file of Rego reads, as a path: `data.handbook.club.policies` is `handbook/club/policies`, and `data` alone is all of it. */
+/** Every part of the data a file of Rego reads, as a path: `data.handbook.garden.policies` is `handbook/garden/policies`, and `data` alone is all of it. */
 const readsIn = (source: string): string[] =>
   [...source.matchAll(/"(?:[^"\\\n]|\\.)*"|`[^`]*`|#[^\n]*|(?<![\w.])data\b((?:\.[A-Za-z_]\w*|\["(?:[^"\\\n]|\\.)*"\])*)/g)].flatMap(([, at]) => (at === undefined ? [] : [segmentsOf(at.replace(/^\./, '')).join('/')]))
 

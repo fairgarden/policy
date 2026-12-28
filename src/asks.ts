@@ -31,7 +31,7 @@ export interface AskedRequirement {
 }
 
 export interface Asks {
-  /** The package that answers: `handbook.club.policies["becoming-a-member"]`. */
+  /** The package that answers: `handbook.garden.policies["becoming-a-member"]`. */
   package: string
   title?: string
   facts: AskedFact[]

@@ -128,7 +128,7 @@ the [standards](/overview/layers#standards) it is about, and gives the bundle ou
 `bundleForAnyone()`:
 
 ```ts
-const whom = { standards: ['membership.fairgarden.org/policies/'], tenant: 'club.example' }
+const whom = { standards: ['membership.fairgarden.org/policies/'], tenant: 'garden.example' }
 const shown = forAnyone(await policy.disclose(), ['fairgarden/members'], whom)
 const file = bundleForAnyone(await policy.bundle(), ['fairgarden/members'], whom)
 ```
@@ -142,7 +142,7 @@ and nowhere else, and a parent's only where it binds those who follow it:
 # METADATA
 # custom:
 #   shown_by: fairgarden.members
-package handbook.club.policies.visitors
+package handbook.garden.policies.visitors
 ```
 
 Both are for whoever they are about, so both are shown wherever they are kept, and
@@ -168,7 +168,7 @@ is read beside it:
 # title: Who may join
 # related_resources:
 #   - ref: file://./page.md
-package handbook.club.policies.joining
+package handbook.garden.policies.joining
 ```
 
 `pagesIn(shown)` gives each page with the policies read from it, for a service to show
@@ -196,7 +196,7 @@ that names whom an organization has agreements with:
 # METADATA
 # custom:
 #   withheld: true
-package handbook.club.affiliates.maple
+package handbook.garden.affiliates.maple
 ```
 
 A policy that says so only later stops being shown at once, where the service has what
@@ -224,7 +224,7 @@ out as many times:
 # Collected first, with nothing after it to repeat.
 terms[policy] := settled if {
 	some policy
-	settled := data.handbook.club.policies[policy].terms
+	settled := data.handbook.garden.policies[policy].terms
 }
 
 # Then looked through as a value.

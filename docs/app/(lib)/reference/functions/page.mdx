@@ -335,10 +335,10 @@ const keep = (person: Person, claims: NewerClaims, at: Date) => {
 /** `POST /api/v1alpha1/securityevents` */
 export const takeEvent = (request: Request, holding: Holding): Promise<Response> =>
   receiveEvent(request, {
-    audience: 'https://club.example/members',
-    subjects: 'https://club.example/id',
+    audience: 'https://garden.example/members',
+    subjects: 'https://garden.example/id',
     id: {
-      jwks: 'https://club.example/id/jwks',
+      jwks: 'https://garden.example/id/jwks',
       endSessions: ({ sub, before }) =>
         holding(sub, (person) => {
           if (!person.endedBefore || before > person.endedBefore) person.endedBefore = before

@@ -211,9 +211,9 @@ describe.skipIf(!hasOpa)('standards, as the layers answer them', () => {
   })
 
   it('are each of a kind, so that none is taken for nothing when it has no value', () => {
-    const root = tree({ 'policies/.manifest': '{}', 'policies/budget.rego': answering('handbook.club.budget', 'permission', BUDGET, '{"allow": true}').replace('#   kind: permission\n', '') })
+    const root = tree({ 'policies/.manifest': '{}', 'policies/budget.rego': answering('handbook.garden.budget', 'permission', BUDGET, '{"allow": true}').replace('#   kind: permission\n', '') })
     expect(() => assemble(findLayers('policies', [], root), mkdtempSync(path.join(tmpdir(), 'fg-policy-kind-')))).toThrow(
-      /policies\/budget\.rego: handbook\.club\.budget\.decision answers finances\.fairgarden\.org\/policies\/budget, and does not say what kind/
+      /policies\/budget\.rego: handbook\.garden\.budget\.decision answers finances\.fairgarden\.org\/policies\/budget, and does not say what kind/
     )
   })
 

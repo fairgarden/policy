@@ -118,7 +118,7 @@ export const unnamed = (said: string): string => {
   return numbered ? `[${which} ${numbered.replace(/[[\]\\]/g, '\\$&')}${rest}](.)` : '…'
 }
 
-/** "handbook/club/policies/dues": what the documents have it as. */
+/** "handbook/garden/policies/dues": what the documents have it as. */
 const policyIn = (one: DisclosedPackage): { of: string; id: string } | undefined => {
   const [root, of, kind, id, ...more] = atOf(one).split('/')
   return root === 'handbook' && kind === 'policies' && id && more.length === 0 ? { of, id } : undefined

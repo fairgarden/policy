@@ -60,7 +60,7 @@ describe.skipIf(!hasOpa)('a service', () => {
     expect(await policy.decide('authz', { user: 'carol' })).toEqual({ allow: true })
     await policy.decide('authz', { user: 'alice' })
     expect(kept).toHaveBeenCalledTimes(1)
-    expect(kept.mock.calls[0][0]).toMatchObject({ revision: '2026.10.01', organization: { organization: 'Example Club' } })
+    expect(kept.mock.calls[0][0]).toMatchObject({ revision: '2026.10.01', organization: { organization: 'Example Garden' } })
   })
 
   it('without one, has the built-in rules', async () => {
