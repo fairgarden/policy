@@ -1,5 +1,7 @@
 # Changelog
 
+## 0.1.0-alpha.9
+
 ## 0.1.0-alpha.8
 
 - The examples in the docs, and `examples/bylaws`, are a community garden's ([#26](https://github.com/fairgarden/policy/pull/26))
