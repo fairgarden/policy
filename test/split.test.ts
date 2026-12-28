@@ -29,12 +29,12 @@ unmet[requirement] := reason if {
 `
 
 /** A policy of an organization's, on \`standard\`: yes to whoever has \`fact\`. */
-const answers = (id: string, standard: string, fact: string, more = '') => `package handbook.club.policies["${id}"]
+const answers = (id: string, standard: string, fact: string, more = '') => `package handbook.garden.policies["${id}"]
 
 import rego.v1
 ${more}
 # METADATA
-# title: The club's rule on ${id}
+# title: The garden's rule on ${id}
 # description: Words only people read, about ${id}.
 # entrypoint: true
 # custom:
@@ -42,19 +42,19 @@ ${more}
 #   standard: "${standard}"
 decision := {"allow": count(reasons) == 0, "reasons": reasons, "missing": []}
 
-reasons contains "The club asks for ${fact}." if not input.facts["${fact}"]
+reasons contains "The garden asks for ${fact}." if not input.facts["${fact}"]
 `
 
-const club = (files: Record<string, string> = {}) => {
+const garden = (files: Record<string, string> = {}) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'fg-policy-split-'))
   const all = {
     'members/fairgarden/members/members.rego': MEMBERS,
     'members/fairgarden/members/settings/data.json': '{"requires":{"referral":"Ask a member."}}',
-    'policies/.manifest': JSON.stringify({ roots: ['handbook/club', 'fairgarden'], metadata: { organization: 'Example Club' } }),
+    'policies/.manifest': JSON.stringify({ roots: ['handbook/garden', 'fairgarden'], metadata: { organization: 'Example Garden' } }),
     'policies/dues.rego': answers('dues', 'membership.fairgarden.org/policies/dues', 'paid'),
     'policies/plots.rego': answers('plots', 'membership.fairgarden.org/policies/plots', 'on-the-list'),
-    // Asks the club's rule on dues itself: what a decision reaches comes with it, whatever namespace it is asked in.
-    'policies/spending.rego': answers('spending', 'finances.fairgarden.org/policies/spending', 'approved', '\nreasons contains "Dues come first." if not data.handbook.club.policies.dues.decision.allow\n'),
+    // Asks the garden's rule on dues itself: what a decision reaches comes with it, whatever namespace it is asked in.
+    'policies/spending.rego': answers('spending', 'finances.fairgarden.org/policies/spending', 'approved', '\nreasons contains "Dues come first." if not data.handbook.garden.policies.dues.decision.allow\n'),
     ...files,
   }
   for (const [file, text] of Object.entries(all)) {
@@ -85,7 +85,7 @@ describe.skipIf(!hasOpa)('a policy split by namespace', () => {
   let dir: string
   let built: BuiltPolicy
   beforeAll(async () => {
-    dir = club()
+    dir = garden()
     built = await build(dir)
   }, 60_000)
   const part = (name: string) => built.parts!.find((candidate) => candidate.name === name)!
@@ -123,7 +123,7 @@ describe.skipIf(!hasOpa)('a policy split by namespace', () => {
       }
     }
     expect(asked).toBeGreaterThan(40)
-    // Not only the same: what the club's rules say, one of them through another.
+    // Not only the same: what the garden's rules say, one of them through another.
     const finances = await engineOf(part('finances.fairgarden.org').archive)
     expect(await finances.evaluate('org/fairgarden/finances/policies/spending/decision', { facts: { approved: true } })).toMatchObject({ allow: false, reasons: ['Dues come first.'] })
   })
@@ -136,7 +136,7 @@ describe.skipIf(!hasOpa)('a policy split by namespace', () => {
       expect(bundle.wasm.byteLength).toBeLessThan(built.bundle.wasm.byteLength)
     }
     // Who it is by, and what it was built from, stay: a service says whose rules it runs.
-    expect(disclose(built.minified!.bundle)).toMatchObject({ revision: 'test', organization: { organization: 'Example Club' }, minified: {} })
+    expect(disclose(built.minified!.bundle)).toMatchObject({ revision: 'test', organization: { organization: 'Example Garden' }, minified: {} })
     expect(disclose(part('finances.fairgarden.org').bundle).minified).toEqual({ only: ['org/fairgarden/finances/policies'] })
     expect(disclose(built.bundle).minified).toBeUndefined()
   })
@@ -213,7 +213,7 @@ describe.skipIf(!hasOpa)('a policy split by namespace', () => {
       await policy.decide('decision', {})
       expect(kept).toEqual(['test'])
       // All of it, though it runs one namespace: what its decisions are read beside.
-      expect(first.record.mock.calls[0][0]).toMatchObject({ packages: expect.arrayContaining([expect.objectContaining({ name: 'handbook.club.policies.spending' })]) })
+      expect(first.record.mock.calls[0][0]).toMatchObject({ packages: expect.arrayContaining([expect.objectContaining({ name: 'handbook.garden.policies.spending' })]) })
       expect(whole).toHaveBeenCalledTimes(1)
 
       const next = keeping(kept)
@@ -223,7 +223,7 @@ describe.skipIf(!hasOpa)('a policy split by namespace', () => {
     })
 
     it('shows nothing but the whole of what it runs, and goes on deciding', async () => {
-      const other = await build(club(), { revision: 'another' })
+      const other = await build(garden(), { revision: 'another' })
       await expect(asked({ whole: () => other.archive }).disclose()).rejects.toThrow('The whole policy is revision another, and this service runs test.')
       await expect(asked({ whole: () => other.archive }).bundle()).rejects.toThrow('revision another')
       await expect(asked({ whole: () => built.minified!.archive }).disclose()).rejects.toThrow('is minified')
@@ -243,7 +243,7 @@ describe.skipIf(!hasOpa)('a policy split by namespace', () => {
 
     it('is held to the same key', async () => {
       const [ours, theirs] = [keyPair(), keyPair()]
-      const at = club()
+      const at = garden()
       const signed = await build(at, { signingKey: ours.privatePem })
       const forged = await build(at, { signingKey: theirs.privatePem })
       const source = { source: signed.minified!.archive, publicKey: ours.publicPem, allowUnsigned: false }
@@ -314,7 +314,7 @@ describe.skipIf(!hasOpa)('a policy split by namespace', () => {
 
   it('is signed, each bundle by itself', async () => {
     const { privatePem, publicPem } = keyPair()
-    const signed = await build(club(), { signingKey: privatePem })
+    const signed = await build(garden(), { signingKey: privatePem })
     for (const { archive } of [signed.minified!, ...signed.parts!]) {
       expect((await readBundle(archive, { publicKey: publicPem })).signature?.algorithm).toBe('ES256')
       await expect(readBundle(archive, { publicKey: keyPair().publicPem })).rejects.toThrow('not the organization')
@@ -322,30 +322,30 @@ describe.skipIf(!hasOpa)('a policy split by namespace', () => {
   }, 60_000)
 
   it('takes away the bundle of a namespace the policy has no more, and nothing else', async () => {
-    const at = club()
+    const at = garden()
     const folder = path.join(at, 'out/policies.split')
     mkdirSync(folder, { recursive: true })
     writeFileSync(path.join(folder, 'mine.tar.br'), await tarBrotli(new Map([['notes.txt', Buffer.from('mine')]])))
     writeFileSync(path.join(folder, 'broken.tar.br'), 'mine')
     writeFileSync(path.join(folder, 'notes.txt'), 'mine')
     await build(at)
-    writeFileSync(path.join(at, 'policies/spending.rego'), 'package handbook.club.policies.spending\n')
+    writeFileSync(path.join(at, 'policies/spending.rego'), 'package handbook.garden.policies.spending\n')
     await build(at)
     expect(readdirSync(folder).sort()).toEqual(['broken.tar.br', 'fairgarden.members.tar.br', 'membership.fairgarden.org.tar.br', 'mine.tar.br', 'notes.txt'])
   }, 60_000)
 
   it('sees each way of marking a decision, and refuses to split one it does not', async () => {
     const marked = (line: string) => answers('dues', 'membership.fairgarden.org/policies/dues', 'paid').replace('# entrypoint: true', line)
-    const quoted = await build(club({ 'policies/dues.rego': marked('#   "entrypoint": true # asked') .replace('#   "', '# "') }))
+    const quoted = await build(garden({ 'policies/dues.rego': marked('#   "entrypoint": true # asked') .replace('#   "', '# "') }))
     expect(quoted.parts!.find(({ name }) => name === 'finances.fairgarden.org')!.bundle.manifest.wasm).toHaveLength(1)
-    const at = club({ 'policies/dues.rego': marked('# entrypoint: True') })
+    const at = garden({ 'policies/dues.rego': marked('# entrypoint: True') })
     await expect(build(at)).rejects.toThrow("could not be split")
     // And writes none of it.
     expect(existsSync(path.join(at, 'out'))).toBe(false)
   }, 60_000)
 
   it('is written by the command, which says how much there is of each to download', () => {
-    const at = club()
+    const at = garden()
     const said = execFileSync(process.execPath, [path.resolve(import.meta.dirname, '../src/cli.ts'), 'build', '--base', 'members', '--revision', 'test', '--minify', '--split'], { cwd: at, encoding: 'utf8' })
     expect(said).toMatch(/\d+ KB {2}policies\.tar\.gz\n +\d+ KB {2}policies\.min\.tar\.br\n +\d+ KB {2}policies\.split\/fairgarden\.members\.tar\.br/)
     const inspected = execFileSync(process.execPath, [path.resolve(import.meta.dirname, '../src/cli.ts'), 'inspect', '--allow-unsigned', 'policies.split/fairgarden.members.tar.br'], { cwd: at, encoding: 'utf8' })

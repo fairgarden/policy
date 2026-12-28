@@ -22,8 +22,8 @@ import {
 import { createPolicy, readBundle } from '../src/index.ts'
 import { buildBundle, hasOpa } from './helpers/bundles.ts'
 
-const KEEPER = 'https://club.example/procedures'
-const SERVICE = 'https://club.example/members'
+const KEEPER = 'https://garden.example/procedures'
+const SERVICE = 'https://garden.example/members'
 
 const keyOf = (kid: string) => {
   const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
@@ -32,7 +32,7 @@ const keyOf = (kid: string) => {
 const mine = keyOf('one')
 const other = keyOf('one')
 
-const RULE = `package handbook.club.policies.quiet
+const RULE = `package handbook.garden.policies.quiet
 
 import rego.v1
 
@@ -108,7 +108,7 @@ describe.runIf(hasOpa)('delivering a policy', () => {
     }) as typeof fetch
 
   const settings = (more: Partial<Receiving> = {}): Receiving => ({
-    tenant: 'club.example',
+    tenant: 'garden.example',
     issuer: KEEPER,
     audience: SERVICE,
     only: ['org/fairgarden/operations/policies'],
@@ -138,7 +138,7 @@ describe.runIf(hasOpa)('delivering a policy', () => {
     })
     expect(await policy.decide('decision', { facts: { late: true } })).toMatchObject({ allow: false, reasons: ['It is late.'] })
     // The whole of it is there to show, whichever part the service asks.
-    expect((await policy.disclose())?.packages.map(({ name }) => name)).toContain('handbook.club.policies.quiet')
+    expect((await policy.disclose())?.packages.map(({ name }) => name)).toContain('handbook.garden.policies.quiet')
   }, 30_000)
 
   it('asks for what is in force where nothing came for this deployment yet, and not where something has', async () => {
@@ -201,7 +201,7 @@ describe.runIf(hasOpa)('delivering a policy', () => {
   it('keeps what it had where the new one does not compile, and says why', async () => {
     Object.assign(inForce, { version: 2, rules: [RULE] })
     await announce()
-    Object.assign(inForce, { version: 3, adoptedAt: new Date('2026-12-02T00:00:00Z'), rules: ['package handbook.club.broken\n\nimport rego.v1\n\nx := nowhere\n'] })
+    Object.assign(inForce, { version: 3, adoptedAt: new Date('2026-12-02T00:00:00Z'), rules: ['package handbook.garden.broken\n\nimport rego.v1\n\nx := nowhere\n'] })
     const said = vi.spyOn(console, 'error').mockImplementation(() => {})
     await expect(announce()).rejects.toThrow(/502.*nowhere/s)
     said.mockRestore()
@@ -231,7 +231,7 @@ describe.runIf(hasOpa)('delivering a policy', () => {
   it('takes nothing that the keeper did not sign, for this service, just now', async () => {
     Object.assign(inForce, { version: 2, rules: [RULE] })
     await expect(announce({}, other.key)).rejects.toThrow(/401/)
-    await expect(announce({ audience: 'https://club.example/id' })).rejects.toThrow(/401/)
+    await expect(announce({ audience: 'https://garden.example/id' })).rejects.toThrow(/401/)
     await expect(announce({ issuer: 'https://elsewhere.example/procedures' })).rejects.toThrow(/401/)
     await expect(announce({ issuer: undefined })).rejects.toThrow(/404/)
 

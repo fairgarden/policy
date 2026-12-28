@@ -80,7 +80,7 @@ describe.skipIf(!hasOpa)('a signed bundle', () => {
     expect(disclosure).toMatchObject({
       revision: '2026.10.01',
       signature: { algorithm: 'ES256' },
-      organization: { organization: 'Example Club', source: 'https://example.org/club/policy' },
+      organization: { organization: 'Example Garden', source: 'https://example.org/garden/policy' },
       layers: [
         { path: 'base', role: 'base', package: '@fairgarden/policy', version: expect.any(String) },
         { path: 'policies', role: 'organization' },
@@ -94,14 +94,14 @@ describe.skipIf(!hasOpa)('a signed bundle', () => {
       name: 'example.policy',
       title: 'The example service',
       description: 'What the example service may do, and for whom.',
-      related: [{ ref: 'https://example.org/club/bylaws', description: "The club's bylaws" }],
+      related: [{ ref: 'https://example.org/garden/bylaws', description: "The garden's bylaws" }],
       decisions: [
         {
           name: 'authz',
           path: 'example/policy/authz',
           title: 'Who may act',
-          description: 'Only the people the club allows.',
-          related: [{ ref: 'https://example.org/club/bylaws#article-2', description: 'Bylaws, Article II' }],
+          description: 'Only the people the garden allows.',
+          related: [{ ref: 'https://example.org/garden/bylaws#article-2', description: 'Bylaws, Article II' }],
         },
         { name: 'release', path: 'example/policy/release', title: 'What is shared', related: [] },
       ],

@@ -47,7 +47,7 @@ const policy = createPolicy<MembersDecisions>({
 })
 
 const { allow, reasons, missing } = await policy.decide('join', {
-  tenant: 'club.example',
+  tenant: 'garden.example',
   facts: { 'came-to-a-meeting': true },
 })
 ```
